@@ -455,6 +455,77 @@ const releaseClaims = ($: EngineInterface, id: string) =>
 // Runs through a login shell so the CLIs resolve from the person's PATH even when the app started without it.
 const viaShell = (argv: string[]) => ['/bin/zsh', '-lc', 'exec "$0" "$@"', ...argv]
 
+// Windows has no /bin/zsh: there a CLI is looked up on PATH and spawned with nothing in between, so an
+// unresolved name reads as "not installed" instead of every provider failing at the shell.
+const windows: { is?: boolean; home?: string; program: Record<string, string | null> } = { program: {} }
+
+const isWindows = async ($: EngineInterface) => {
+  if (windows.is === undefined) windows.is = /^[A-Za-z]:[\\/]/.test(await $.session.cwd().catch(() => ''))
+  return windows.is
+}
+
+/** The .exe an npm shim wraps: "%dp0%\node_modules\opencode-ai\bin\opencode.exe", or $basedir/… in the .ps1 one. */
+const EXE_IN_SHIM = /(?:%~?dp0%?|\$basedir)[\\/]+((?:[\w.@-]+[\\/])+[\w.-]+\.exe)/i
+
+/** cmd.exe keeps its own meaning for " % & | ^ < >, so only plain arguments may pass through it. */
+const PLAIN_ARG = /^[\w.:,=@/\\-]*$/
+
+/** Windows: what PATH gives for a command name, preferring a real .exe over the shim that wraps it. */
+const winProgram = async ($: EngineInterface, name: string): Promise<string | null> => {
+  const cached = windows.program[name]
+  if (cached !== undefined) return cached
+  const { exitCode, stdout } = await $.process.run(['where.exe', name], { timeoutMs: 10_000 }).catch(() => ({ exitCode: 1, stdout: '' }))
+  const hits = exitCode === 0 ? stdout.split(/\r?\n/).map(l => l.trim()).filter(l => /\.(exe|cmd|bat)$/i.test(l)) : []
+  let found = hits.find(h => /\.exe$/i.test(h)) ?? null
+  for (const shim of found === null ? hits : []) {
+    // cmd.exe reads the shim and checks the binary: $.fs guards the project, and these two paths sit outside it.
+    const text = await $.process.run(['cmd.exe', '/d', '/s', '/c', 'type', shim], { timeoutMs: 10_000 }).catch(() => ({ exitCode: 1, stdout: '' }))
+    const wrapped = text.exitCode === 0 ? EXE_IN_SHIM.exec(text.stdout)?.[1] : undefined
+    if (wrapped === undefined) continue
+    const exe = `${shim.replace(/[\\/][^\\/]*$/, '')}\\${wrapped.replace(/\//g, '\\')}`
+    const there = await $.process
+      .run(['cmd.exe', '/d', '/s', '/c', 'if', 'exist', exe, 'echo', 'yes'], { timeoutMs: 10_000 })
+      .catch(() => ({ exitCode: 1, stdout: '' }))
+    if (there.exitCode === 0 && there.stdout.includes('yes')) {
+      found = exe
+      break
+    }
+  }
+  windows.program[name] = found ?? hits[0] ?? null
+  return windows.program[name] ?? null
+}
+
+/** How to spawn a CLI here: through a login shell on macOS and Linux, through PATH on Windows. null = this host cannot run it. */
+const cliArgv = async ($: EngineInterface, argv: string[]): Promise<string[] | null> => {
+  if (!(await isWindows($))) return viaShell(argv)
+  const [name, ...rest] = argv
+  const program = name === undefined ? null : await winProgram($, name)
+  if (program === null) return null
+  // A .cmd or .bat is not a program Windows can spawn on its own; cmd.exe runs it, but only with arguments it cannot reinterpret.
+  if (/\.exe$/i.test(program)) return [program, ...rest]
+  return rest.every(a => PLAIN_ARG.test(a)) ? ['cmd.exe', '/d', '/s', '/c', program, ...rest] : null
+}
+
+// Each piece of a cmd.exe command is its own argument: in one argument it is quoted whole and cmd cannot read it.
+// The profile path is resolved first, so `type` is handed a path that stays quoted when it holds a space.
+const winHome = async ($: EngineInterface) => {
+  if (windows.home === undefined) {
+    const { exitCode, stdout } = await $.process
+      .run(['cmd.exe', '/d', '/s', '/c', 'echo', '%USERPROFILE%'], { timeoutMs: 10_000 })
+      .catch(() => ({ exitCode: 1, stdout: '' }))
+    windows.home = exitCode === 0 ? stdout.trim() : ''
+  }
+  return windows.home
+}
+
+/** Prints a file the CLIs keep in the home directory. */
+const readHomeFile = async ($: EngineInterface, relative: string) => {
+  if (!(await isWindows($))) return $.process.run(['/bin/zsh', '-lc', `cat "$HOME/${relative}"`], { timeoutMs: 10_000 })
+  const home = await winHome($)
+  if (home === '') return { exitCode: 1, stdout: '' }
+  return $.process.run(['cmd.exe', '/d', '/s', '/c', 'type', `${home}\\${relative.replace(/\//g, '\\')}`], { timeoutMs: 10_000 })
+}
+
 /** "gpt-6.1-sol" → line "sol", version [6, 1]; ids without that shape are their own line. */
 const lineOf = (id: string) => {
   const m = /^(.*?)-(\d+(?:\.\d+)*)-([a-z]+)$/.exec(id)
@@ -474,11 +545,12 @@ const newestPerLine = <M extends { id: string }>(models: M[]) =>
 
 const loadCodexModels = async ($: EngineInterface): Promise<OrchestraModel[]> => {
   // `codex debug models` asks the CLI itself; models_cache.json is only what an older CLI last fetched.
-  const { exitCode, stdout } = await $.process.run(
-    ['/bin/zsh', '-lc', 'command -v codex >/dev/null && (codex debug models 2>/dev/null || cat "$HOME/.codex/models_cache.json")'],
-    { timeoutMs: 30_000 },
-  )
-  if (exitCode !== 0) return []
+  const argv = await cliArgv($, ['codex', 'debug', 'models'])
+  if (argv === null) return []
+  const asked = await $.process.run(argv, { timeoutMs: 30_000 }).catch(() => ({ exitCode: 1, stdout: '' }))
+  const { exitCode, stdout } =
+    asked.exitCode === 0 && asked.stdout.includes('{') ? asked : await readHomeFile($, '.codex/models_cache.json')
+  if (exitCode !== 0 || !stdout.includes('{')) return []
   type Raw = { slug: string; description?: string; context_window?: number; visibility?: string; supported_reasoning_levels?: { effort: string }[] }
   const models = newestPerLine(((JSON.parse(stdout.slice(stdout.indexOf('{'))) as { models?: Raw[] }).models ?? []).filter(m => m.visibility === 'list').map(m => ({ ...m, id: m.slug })))
   return models.map(m => ({
@@ -506,7 +578,9 @@ const parseAgyModels = (stdout: string): OrchestraModel[] =>
     }))
 
 const loadAgyModels = async ($: EngineInterface): Promise<OrchestraModel[]> => {
-  const { exitCode, stdout } = await $.process.run(viaShell(['agy', 'models']), { timeoutMs: 30_000 })
+  const argv = await cliArgv($, ['agy', 'models'])
+  if (argv === null) return []
+  const { exitCode, stdout } = await $.process.run(argv, { timeoutMs: 30_000 })
   return exitCode === 0 ? parseAgyModels(stdout) : []
 }
 
@@ -526,13 +600,17 @@ const parseOpencodeModels = (stdout: string): OrchestraModel[] =>
     }))
 
 const loadOpencodeModels = async ($: EngineInterface): Promise<OrchestraModel[]> => {
-  const { exitCode, stdout } = await $.process.run(viaShell(['opencode', 'models']), { timeoutMs: 30_000 })
+  const argv = await cliArgv($, ['opencode', 'models'])
+  if (argv === null) return []
+  const { exitCode, stdout } = await $.process.run(argv, { timeoutMs: 30_000 })
   return exitCode === 0 ? parseOpencodeModels(stdout) : []
 }
 
 // Copilot runs on auto: Copilot picks the model from what the plan allows, so auto is the one model offered.
 const loadCopilotModels = async ($: EngineInterface): Promise<OrchestraModel[]> => {
-  const { exitCode } = await $.process.run(viaShell(['copilot', '--version']), { timeoutMs: 30_000 })
+  const argv = await cliArgv($, ['copilot', '--version'])
+  if (argv === null) return []
+  const { exitCode } = await $.process.run(argv, { timeoutMs: 30_000 })
   return exitCode === 0 ? [{ provider: 'copilot', id: 'auto', name: 'Copilot picks the model', window: 200_000, efforts: [] }] : []
 }
 
@@ -556,10 +634,9 @@ const parseKimiModels = (toml: string): OrchestraModel[] =>
     .filter(m => m.id !== '')
 
 const loadKimiModels = async ($: EngineInterface): Promise<OrchestraModel[]> => {
-  const { exitCode, stdout } = await $.process.run(
-    ['/bin/zsh', '-lc', 'command -v kimi >/dev/null && cat "$HOME/.kimi-code/config.toml"'],
-    { timeoutMs: 10_000 },
-  )
+  // The config alone would list models on a machine without the CLI, so the CLI has to resolve first.
+  if ((await cliArgv($, ['kimi', '--version'])) === null) return []
+  const { exitCode, stdout } = await readHomeFile($, '.kimi-code/config.toml')
   return exitCode === 0 ? parseKimiModels(stdout) : []
 }
 
@@ -1222,7 +1299,10 @@ const runExternal = async ($: EngineInterface, id: string, input: DelegateInput,
   const known = new Set(input.files ?? [])
   // OpenCode and Kimi report paths relative to the project; claims are absolute like the Claude agents' edits.
   const cwd = await $.session.cwd().catch(() => '')
-  const absolute = (path: string) => (path.startsWith('/') || cwd === '' ? path : `${cwd.replace(/\/$/, '')}/${path.replace(/^\.\//, '')}`)
+  // A Windows path is absolute as "D:\x", and a claim only matches the Claude agents' if it is joined with the same separator.
+  const sep = /^[A-Za-z]:[\\/]/.test(cwd) ? '\\' : '/'
+  const absolute = (path: string) =>
+    /^([A-Za-z]:[\\/]|\/)/.test(path) || cwd === '' ? path : `${cwd.replace(/[\\/]$/, '')}${sep}${path.replace(/^\.[\\/]/, '')}`
 
   const apply = async (fact: StreamFact) => {
     if (fact.text) streamed += fact.text
@@ -1251,7 +1331,9 @@ const runExternal = async ($: EngineInterface, id: string, input: DelegateInput,
   }
 
   try {
-    const child = $.process.spawn({ argv: viaShell(argvFor(input, prompt, reportPath)) })
+    const argv = await cliArgv($, argvFor(input, prompt, reportPath))
+    if (argv === null) throw new Error(`${provider} is not on PATH here as a program this host can run`)
+    const child = $.process.spawn({ argv })
     const it = child[Symbol.asyncIterator]()
     for (;;) {
       const step = await it.next()
@@ -1377,9 +1459,11 @@ const probeModels = async ($: EngineInterface, only?: OrchestraExternal) => {
     await Promise.all(
       targets.slice(i, i + 4).map(async m => {
         const ask: DelegateInput = { provider: m.provider, model: m.id, write: false, ...(m.efforts.includes('low') ? { effort: 'low' } : {}) }
-        const run = await $.process
-          .run(viaShell(argvFor(ask, 'Reply with exactly: OK', `${DIR}/probe.txt`)), { timeoutMs: 120_000 })
-          .catch(err => ({ exitCode: 1, stdout: '', stderr: String(err) }))
+        const argv = await cliArgv($, argvFor(ask, 'Reply with exactly: OK', `${DIR}/probe.txt`))
+        const run =
+          argv === null
+            ? { exitCode: 1, stdout: '', stderr: `${m.provider} is not on PATH here as a program this host can run` }
+            : await $.process.run(argv, { timeoutMs: 120_000 }).catch(err => ({ exitCode: 1, stdout: '', stderr: String(err) }))
         const error = run.stdout.split('\n').map(l => readStreamLine(m.provider, l).error).find(e => e !== undefined) ?? ''
         const name = `${m.provider}:${m.id}`
         if (run.exitCode === 0 && error === '') {
