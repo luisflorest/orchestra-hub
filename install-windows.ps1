@@ -3,7 +3,7 @@
 # Solo cambia la configuración de plugins de Claude Code, y solo si el CLI `claude` está en el PATH.
 
 $ErrorActionPreference = 'Continue'
-$repo = '__GH_USER__/orchestra-windows'
+$repo = 'luisflorest/orchestra-windows'
 
 function Find-Cli($name) { (Get-Command $name -ErrorAction SilentlyContinue | Select-Object -First 1).Source }
 

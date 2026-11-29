@@ -18,7 +18,7 @@ En macOS y Linux se comporta igual que el original.
 **1. Instala el plugin.** En el chat de Claude Code (app de escritorio o terminal), envía cada línea como un mensaje aparte:
 
 ```
-/plugin marketplace add __GH_USER__/orchestra-windows
+/plugin marketplace add luisflorest/orchestra-windows
 ```
 
 ```
@@ -30,7 +30,7 @@ Si ya tenías el Orchestra original, desinstálalo primero con `/plugin uninstal
 Si tienes el CLI `claude` en el PATH, puedes hacer todo esto con el script:
 
 ```powershell
-git clone https://github.com/__GH_USER__/orchestra-windows; powershell -ExecutionPolicy Bypass -File orchestra-windows\install-windows.ps1
+git clone https://github.com/luisflorest/orchestra-windows; powershell -ExecutionPolicy Bypass -File orchestra-windows\install-windows.ps1
 ```
 
 El script también revisa qué CLI externos tienes y si Orchestra puede usarlos.
