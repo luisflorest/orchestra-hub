@@ -935,6 +935,8 @@ const loadQuotas = ($: EngineInterface) => {
 }
 
 const readQuotas = async ($: EngineInterface) => {
+  // Every reader below runs through /bin/zsh and a Unix pty: on Windows the Quotas card stays empty instead.
+  if (await isWindows($)) return
   const now = await $.clock.now()
   const run = async (script: string, parse: (out: string, now: number) => OrchestraQuota | undefined) => {
     const r = await $.process.run(['/bin/zsh', '-lc', script], { timeoutMs: 20_000 })

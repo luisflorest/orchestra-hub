@@ -1,5 +1,7 @@
 # orchestra
 
+> **Windows fork.** This is a fork of [TheAlejo160/orchestra](https://github.com/TheAlejo160/orchestra) that runs the external CLI agents on Windows. Install and setup in Spanish: [LEEME-WINDOWS.md](LEEME-WINDOWS.md). Install with `/plugin marketplace add __GH_USER__/orchestra-windows` and `/plugin install orchestra@orchestra-windows`.
+
 **[English](#english) · [Español](#español)**
 
 ## English

@@ -1,0 +1,78 @@
+# Orchestra para Windows
+
+Fork de [TheAlejo160/orchestra](https://github.com/TheAlejo160/orchestra) (MIT) que funciona en Windows.
+
+El Orchestra original lanza todos los CLI externos (Codex, Antigravity/Gemini, OpenCode…) con `/bin/zsh`, que no existe en Windows. Sin este parche, todos aparecen como "not installed" y solo funcionan los subagentes de Claude.
+
+## Qué cambia respecto al original
+
+- **Los CLI se buscan en el PATH** con `where.exe` y se lanzan directo, sin shell. Si es un shim de npm, el mod lo sigue hasta el `.exe` que envuelve. El prompt nunca pasa por `cmd.exe`, así que no se corrompe.
+- **Las rutas con espacios** en el perfil de usuario funcionan.
+- **Las actualizaciones no borran el parche.** El marketplace se llama `orchestra-windows` y apunta a este repo, no al original.
+- **La tarjeta de cuotas queda vacía en Windows.** Sus lectores usan una terminal Unix. El resto del mod funciona igual.
+
+En macOS y Linux se comporta igual que el original.
+
+## Instalación (5 minutos)
+
+**1. Instala el plugin.** En el chat de Claude Code (app de escritorio o terminal), envía cada línea como un mensaje aparte:
+
+```
+/plugin marketplace add __GH_USER__/orchestra-windows
+```
+
+```
+/plugin install orchestra@orchestra-windows
+```
+
+Si ya tenías el Orchestra original, desinstálalo primero con `/plugin uninstall orchestra@orchestra`. Los dos registran las mismas herramientas.
+
+Si tienes el CLI `claude` en el PATH, puedes hacer todo esto con el script:
+
+```powershell
+git clone https://github.com/__GH_USER__/orchestra-windows; powershell -ExecutionPolicy Bypass -File orchestra-windows\install-windows.ps1
+```
+
+El script también revisa qué CLI externos tienes y si Orchestra puede usarlos.
+
+**2. Instala los CLI que quieras usar.** Todos son opcionales: sin ninguno, Orchestra reparte el trabajo solo entre modelos de Claude.
+
+| CLI | Para qué | Cómo |
+|---|---|---|
+| `codex` | Implementación (plan de OpenAI) | Instalador oficial de Codex, que deja un `codex.exe`. **La versión de npm no sirve:** deja solo un `.cmd`, y Orchestra no le pasa prompts por `cmd.exe`. |
+| `agy` | Lectura y contexto largo (Gemini; también Claude Opus/Sonnet con la cuota de Antigravity) | Antigravity CLI desde su sitio oficial. |
+| `opencode` | Volumen con modelos gratis | `npm install -g opencode-ai` |
+
+Ejecuta cada CLI una vez en tu terminal para iniciar sesión y aceptar la confianza de la carpeta. Si no lo haces, el mod lo ve bloqueado por un aviso.
+
+**3. Reinicia Claude Code.** Orchestra lee el PATH y el catálogo de modelos al arrancar. Cada vez que instales o actualices un CLI, reinicia la app.
+
+**4. Comprueba.** En una sesión nueva, pide: *"usa el delegate de orchestra con action probe"*. Cada modelo que responda queda marcado como disponible.
+
+## Problemas frecuentes
+
+- **Un CLI aparece como "not installed" aunque está instalado.** Reinicia la app. Si sigue igual, ejecuta `where.exe <cli>` en PowerShell. Si solo aparece un `.cmd`, ese CLI no tiene `.exe` (ver la tabla).
+- **El CLI dice "BLOCKED-PROMPT" o no responde.** Ábrelo una vez en tu terminal y resuelve lo que pida: iniciar sesión, actualizar o confiar en la carpeta.
+- **Después de actualizar, los CLI dejaron de funcionar.** Revisa que el plugin instalado sea `orchestra@orchestra-windows` y no `orchestra@orchestra`.
+
+## Actualizar
+
+```
+/plugin marketplace update orchestra-windows
+```
+
+```
+/plugin update orchestra@orchestra-windows
+```
+
+## Para quien mantiene el fork: traer cambios del original
+
+```powershell
+git remote add upstream https://github.com/TheAlejo160/orchestra.git
+```
+
+```powershell
+git fetch upstream; git merge upstream/main
+```
+
+Antes de publicar, revisa los conflictos en `hooks/register.tsx` y busca llamadas nuevas a `/bin/zsh` con `git grep -n "/bin/zsh" hooks/register.tsx`. Cada una necesita su rama para Windows, como `cliArgv` o `readHomeFile`. Luego sube la versión en `.claude-plugin/plugin.json` (por ejemplo `0.16.2-windows.2`). Si no la subes, `/plugin update` no ve el cambio.
