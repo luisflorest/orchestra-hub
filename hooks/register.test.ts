@@ -886,3 +886,21 @@ test('saver mode joins the prompt from 75% of the weekly Claude limit, and /orch
   await $.command.run({ command: 'orchestra', args: 'saver on' } as never)
   expect(await ids()).toContain('orchestra:saver')
 })
+
+test('a session another Orchestra started (hop 1) refuses to delegate to an external CLI or to hand off', async ($, on) => {
+  memoryFs(on)
+  await bootWith($, on, [{ provider: 'agy', id: 'gemini-4-hydrogen-high', name: 'Hydrogen', window: 1_000_000, efforts: [] }])
+  on('env.get', (_$, e) => ({ value: (e as never as { name: string }).name === 'ORCHESTRA_HOP' ? '1' : undefined }) as never)
+  on('prompt.compose', () => ({ sections: [] }) as never)
+  let spawned = false
+  on('process.spawn', async function* () {
+    spawned = true
+    return { value: { code: 0, signal: null } } as never
+  })
+  await $.session.start({ source: 'startup', cwd: '/p' } as never)
+  const out = await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'agy', label: 'x', task: 'Fix it' } as never)
+  expect(String(out.result)).toContain('hop 1')
+  expect(spawned).toBe(false)
+  const ids = ((await $.prompt.compose({ model: 'claude-opus-5-5', promptModel: 'claude-opus-5-5', surfaces: ['terminal'], tools: [], outputStyle: null, traits: [], sections: [] } as never)) as { sections: { id: string }[] }).sections.map(x => x.id)
+  expect(ids).toContain('orchestra:hop')
+})

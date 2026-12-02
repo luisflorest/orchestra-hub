@@ -10,6 +10,13 @@ El Orchestra original lanza todos los CLI externos (Codex, Antigravity/Gemini, O
 - **Las rutas con espacios** en el perfil de usuario funcionan.
 - **Las actualizaciones no borran el parche.** El marketplace se llama `orchestra-windows` y apunta a este repo, no al original.
 - **Modo ahorro.** Se activa cuando el uso semanal de Claude llega al 75 %. Desde ahí, Claude delega todo lo que un agente externo pueda hacer: primero a Gemini (`agy`), luego a los modelos gratis de OpenCode y después a Codex. Además deja de lanzar subagentes Opus o Sonnet y responde lo más corto posible. Se controla con `/orchestra saver auto|on|off`: `auto` es el valor por defecto, `on` lo fuerza aunque haya cuota y `off` lo apaga.
+- **Orchestra Hub (opcional).** Si existe `D:\Plugin\.orchestra-hub\PROTOCOL.md` (o la carpeta que indique `ORCHESTRA_HUB`), el mod se coordina por archivos con [orchestra-agy](../orchestra-agy), el Orchestra de Antigravity:
+  - **File Guard compartido:** un archivo bajo `D:\Plugin` que tiene tomado un agente de Antigravity (o de otra sesión de Claude) se rechaza a tus ediciones, nombrando a quién lo tiene.
+  - **Cuotas:** publica el uso real de Claude y lee el de las otras plataformas para repartir el trabajo.
+  - **Board:** mensajes y traspaso de tareas completas entre los dos Orchestras con `mcp__orchestra__board` action `hub`.
+  - **Anti-bucle:** una sesión que otro Orchestra lanzó (`ORCHESTRA_HOP` ≥ 1) no delega a ningún CLI externo.
+
+  El contrato completo está en el `PROTOCOL.md` del hub. Sin esa carpeta, el mod funciona igual que antes.
 - **La tarjeta de cuotas queda vacía en Windows.** Sus lectores usan una terminal Unix. El resto del mod funciona igual.
 
 En macOS y Linux se comporta igual que el original.
