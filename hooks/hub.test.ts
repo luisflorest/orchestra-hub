@@ -81,6 +81,9 @@ test('a live hub claim of another owner is refused, our own is renewed, and a fi
   const before = files.size
   expect(await hub.claimFile($, 'C:\\elsewhere\\c.ts', 'claude:x:nav', 'nav', hub.AGENT_TTL)).toBeUndefined()
   expect(files.size).toBe(before)
+  // The hub's own files are never claimed, or every board post would claim itself.
+  expect(await hub.claimFile($, `${HUB}\\board\\x.json`, 'claude:x:nav', 'nav', hub.AGENT_TTL)).toBeUndefined()
+  expect(files.size).toBe(before)
   await hub.releaseFile($, 'D:\\Plugin\\app\\b.ts', 'claude:x:other')
   expect(files.size).toBe(before)
   await hub.releaseFile($, 'D:\\Plugin\\app\\b.ts', 'claude:x:nav')
@@ -129,4 +132,14 @@ test('quotas merge: newest measured numbers win, live refusals of both sides add
   const claude = hub.claudeQuotaFile([{ kind: 'seven_day', percentUsed: 91 }, { kind: 'five_hour', percentUsed: 10 }], { agy: { reason: 'refused', until: NOW + 60_000 } }, NOW)
   expect(claude.platforms.claude?.status).toBe('red')
   expect(claude.platforms.antigravity?.status).toBe('red')
+  // Antigravity writes null for what it does not know: free OpenCode keeps its reporter's status, null resets mean on pace.
+  const open = hub.mergeQuotas(
+    [{ v: 1, reporter: 'antigravity', updatedAt: at(1), platforms: {
+      opencode: { percent5h: null, percentWeekly: null, resets5hAt: null, resetsWeeklyAt: null, source: 'estimated', status: 'green', blockedModels: [] },
+      antigravity: { percent5h: null, percentWeekly: 50, resets5hAt: null, resetsWeeklyAt: null, source: 'estimated', status: 'green', blockedModels: [] },
+    } }],
+    NOW,
+  )
+  expect(open.opencode?.status).toBe('green')
+  expect(open.antigravity?.status).toBe('green')
 })

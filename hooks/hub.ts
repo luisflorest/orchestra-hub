@@ -16,8 +16,8 @@ export type HubPlatformQuota = {
   percent5h: number | null
   percentWeekly: number | null
   weeklyByModel?: Record<string, number>
-  resets5hAt?: string
-  resetsWeeklyAt?: string
+  resets5hAt?: string | null
+  resetsWeeklyAt?: string | null
   source: 'measured' | 'estimated' | 'refusals' | 'unknown'
   status: HubStatus
   blockedModels: HubBlock[]
@@ -91,8 +91,10 @@ async function renameRetry($: EngineInterface, from: string, to: string) {
 export async function inScope($: EngineInterface, normalized: string) {
   const dir = await hubRoot($)
   if (dir === null) return false
-  const parent = normalizePath(dir).replace(/\\[^\\]*$/, '')
-  return normalized.startsWith(`${parent}\\`)
+  const root = normalizePath(dir)
+  const parent = root.replace(/\\[^\\]*$/, '')
+  // The hub's own files (claims, board, quotas) are never claimed.
+  return normalized.startsWith(`${parent}\\`) && normalized !== root && !normalized.startsWith(`${root}\\`)
 }
 
 async function keyOf($: EngineInterface, path: string) {
@@ -198,9 +200,9 @@ export async function readMessages($: EngineInterface, cursor: string): Promise<
 const PROVIDER_PLATFORM: Record<string, string> = { agy: 'antigravity', codex: 'codex', opencode: 'opencode', copilot: 'copilot', kimi: 'kimi' }
 
 /** §5.1: the status of one platform's numbers. */
-export const statusOf = (q: Pick<HubPlatformQuota, 'percent5h' | 'percentWeekly' | 'resetsWeeklyAt' | 'blockedModels'> & { allBlocked?: boolean }, now: number): HubStatus => {
+export const statusOf = (q: Pick<HubPlatformQuota, 'percent5h' | 'percentWeekly' | 'resetsWeeklyAt' | 'blockedModels'> & { status?: HubStatus; allBlocked?: boolean }, now: number): HubStatus => {
   if (q.allBlocked) return 'red'
-  if (q.percent5h === null && q.percentWeekly === null) return q.blockedModels.length > 0 ? 'yellow' : 'unknown'
+  if (q.percent5h === null && q.percentWeekly === null) return q.blockedModels.length > 0 ? 'yellow' : (q.status ?? 'unknown')
   const week = q.percentWeekly ?? 0
   const five = q.percent5h ?? 0
   if (week >= 90 || five >= 90) return 'red'
@@ -209,8 +211,8 @@ export const statusOf = (q: Pick<HubPlatformQuota, 'percent5h' | 'percentWeekly'
 }
 
 /** Weekly use against an even spend of the week: 1 is on pace, above it is ahead of it. */
-export const paceOf = (week: number, resetsWeeklyAt: string | undefined, now: number) => {
-  if (resetsWeeklyAt === undefined) return 1
+export const paceOf = (week: number, resetsWeeklyAt: string | null | undefined, now: number) => {
+  if (!resetsWeeklyAt) return 1
   const elapsed = Math.min(1, Math.max(0.01, (now - (Date.parse(resetsWeeklyAt) - WEEK)) / WEEK))
   return week / (elapsed * 100)
 }
