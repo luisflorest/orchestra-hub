@@ -9,6 +9,7 @@ El Orchestra original lanza todos los CLI externos (Codex, Antigravity/Gemini, O
 - **Los CLI se buscan en el PATH** con `where.exe` y se lanzan directo, sin shell. Si es un shim de npm, el mod lo sigue hasta el `.exe` que envuelve. El prompt nunca pasa por `cmd.exe`, así que no se corrompe.
 - **Las rutas con espacios** en el perfil de usuario funcionan.
 - **Las actualizaciones no borran el parche.** El marketplace se llama `orchestra-windows` y apunta a este repo, no al original.
+- **Modo ahorro.** Se activa cuando el uso semanal de Claude llega al 75 %. Desde ahí, Claude delega todo lo que un agente externo pueda hacer: primero a Gemini (`agy`), luego a los modelos gratis de OpenCode y después a Codex. Además deja de lanzar subagentes Opus o Sonnet y responde lo más corto posible. Se controla con `/orchestra saver auto|on|off`: `auto` es el valor por defecto, `on` lo fuerza aunque haya cuota y `off` lo apaga.
 - **La tarjeta de cuotas queda vacía en Windows.** Sus lectores usan una terminal Unix. El resto del mod funciona igual.
 
 En macOS y Linux se comporta igual que el original.
