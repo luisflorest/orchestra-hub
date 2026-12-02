@@ -1,6 +1,6 @@
 # orchestra
 
-> **Windows fork.** This is a fork of [TheAlejo160/orchestra](https://github.com/TheAlejo160/orchestra) that runs the external CLI agents on Windows. Install and setup in Spanish: [LEEME-WINDOWS.md](LEEME-WINDOWS.md). Install with `/plugin marketplace add luisflorest/orchestra-windows` and `/plugin install orchestra@orchestra-windows`.
+> **Orchestra Hub edition (Windows).** A fork of [TheAlejo160/orchestra](https://github.com/TheAlejo160/orchestra) that runs the external CLI agents on Windows and coordinates with Antigravity's Orchestra (orchestra-agy) through a shared folder: one File Guard, one board, both platforms' weekly quotas. For Claude Code alone, use [luisflorest/orchestra-windows](https://github.com/luisflorest/orchestra-windows). Setup in Spanish: [LEEME-WINDOWS.md](LEEME-WINDOWS.md); the contract: [hub/PROTOCOL.md](hub/PROTOCOL.md). Install with `/plugin marketplace add luisflorest/orchestra-hub` and `/plugin install orchestra@orchestra-hub`.
 
 **[English](#english) · [Español](#español)**
 

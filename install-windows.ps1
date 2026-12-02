@@ -1,9 +1,9 @@
-# Instala orchestra-windows en Claude Code y revisa los CLI externos.
+# Instala orchestra-hub en Claude Code y revisa los CLI externos.
 # Uso:  powershell -ExecutionPolicy Bypass -File install-windows.ps1
 # Solo cambia la configuración de plugins de Claude Code, y solo si el CLI `claude` está en el PATH.
 
 $ErrorActionPreference = 'Continue'
-$repo = 'luisflorest/orchestra-windows'
+$repo = 'luisflorest/orchestra-hub'
 
 function Find-Cli($name) { (Get-Command $name -ErrorAction SilentlyContinue | Select-Object -First 1).Source }
 
@@ -11,14 +11,16 @@ Write-Host "`n== 1. Plugin en Claude Code ==" -ForegroundColor Cyan
 if (Find-Cli 'claude') {
     # El Orchestra original y este registran las mismas herramientas: se deja uno solo.
     claude plugin uninstall orchestra@orchestra 2>$null | Out-Null
+    claude plugin uninstall orchestra@orchestra-windows 2>$null | Out-Null
     claude plugin marketplace add $repo
-    claude plugin marketplace update orchestra-windows
-    claude plugin install orchestra@orchestra-windows
+    claude plugin marketplace update orchestra-hub
+    claude plugin install orchestra@orchestra-hub
 } else {
     Write-Host "No encontré el CLI 'claude'. En la app de escritorio, escribe en el chat (una línea por mensaje):"
     Write-Host "  /plugin uninstall orchestra@orchestra      (solo si tenías el original)"
+    Write-Host "  /plugin uninstall orchestra@orchestra-windows   (solo si tenías el fork simple)"
     Write-Host "  /plugin marketplace add $repo"
-    Write-Host "  /plugin install orchestra@orchestra-windows"
+    Write-Host "  /plugin install orchestra@orchestra-hub"
 }
 
 Write-Host "`n== 2. CLI externos (opcionales) ==" -ForegroundColor Cyan

@@ -1,6 +1,6 @@
-# Orchestra para Windows
+# Orchestra Hub para Windows
 
-Fork de [TheAlejo160/orchestra](https://github.com/TheAlejo160/orchestra) (MIT) que funciona en Windows.
+Edición de [luisflorest/orchestra-windows](https://github.com/luisflorest/orchestra-windows) (fork MIT de [TheAlejo160/orchestra](https://github.com/TheAlejo160/orchestra)) para quien usa **Claude Code y Antigravity a la vez** y quiere repartir entre ambos la cuota semanal sin que se pisen los archivos. Del lado de Antigravity se usa orchestra-agy (el plugin de Antigravity). Si solo usas Claude Code, instala [orchestra-windows](https://github.com/luisflorest/orchestra-windows): es más simple.
 
 El Orchestra original lanza todos los CLI externos (Codex, Antigravity/Gemini, OpenCode…) con `/bin/zsh`, que no existe en Windows. Sin este parche, todos aparecen como "not installed" y solo funcionan los subagentes de Claude.
 
@@ -8,9 +8,9 @@ El Orchestra original lanza todos los CLI externos (Codex, Antigravity/Gemini, O
 
 - **Los CLI se buscan en el PATH** con `where.exe` y se lanzan directo, sin shell. Si es un shim de npm, el mod lo sigue hasta el `.exe` que envuelve. El prompt nunca pasa por `cmd.exe`, así que no se corrompe.
 - **Las rutas con espacios** en el perfil de usuario funcionan.
-- **Las actualizaciones no borran el parche.** El marketplace se llama `orchestra-windows` y apunta a este repo, no al original.
+- **Las actualizaciones no borran el parche.** El marketplace se llama `orchestra-hub` y apunta a este repo, no al original ni al fork simple.
 - **Modo ahorro.** Se activa cuando el uso semanal de Claude llega al 75 %. Desde ahí, Claude delega todo lo que un agente externo pueda hacer: primero a Gemini (`agy`), luego a los modelos gratis de OpenCode y después a Codex. Además deja de lanzar subagentes Opus o Sonnet y responde lo más corto posible. Se controla con `/orchestra saver auto|on|off`: `auto` es el valor por defecto, `on` lo fuerza aunque haya cuota y `off` lo apaga.
-- **Orchestra Hub (opcional).** Si existe `D:\Plugin\.orchestra-hub\PROTOCOL.md` (o la carpeta que indique `ORCHESTRA_HUB`), el mod se coordina por archivos con [orchestra-agy](../orchestra-agy), el Orchestra de Antigravity:
+- **Orchestra Hub.** Se activa si existe `D:\Plugin\.orchestra-hub\PROTOCOL.md` (o la carpeta que indique `ORCHESTRA_HUB`), el mod se coordina por archivos con orchestra-agy (el plugin de Antigravity), el Orchestra de Antigravity:
   - **File Guard compartido:** un archivo bajo `D:\Plugin` que tiene tomado un agente de Antigravity (o de otra sesión de Claude) se rechaza a tus ediciones, nombrando a quién lo tiene.
   - **Cuotas:** publica el uso real de Claude y lee el de las otras plataformas para repartir el trabajo.
   - **Board:** mensajes y traspaso de tareas completas entre los dos Orchestras con `mcp__orchestra__board` action `hub`.
@@ -26,19 +26,21 @@ En macOS y Linux se comporta igual que el original.
 **1. Instala el plugin.** En el chat de Claude Code (app de escritorio o terminal), envía cada línea como un mensaje aparte:
 
 ```
-/plugin marketplace add luisflorest/orchestra-windows
+/plugin marketplace add luisflorest/orchestra-hub
 ```
 
 ```
-/plugin install orchestra@orchestra-windows
+/plugin install orchestra@orchestra-hub
 ```
 
-Si ya tenías el Orchestra original, desinstálalo primero con `/plugin uninstall orchestra@orchestra`. Los dos registran las mismas herramientas.
+Si ya tenías el Orchestra original o el fork simple, desinstálalo primero con `/plugin uninstall orchestra@orchestra` o `/plugin uninstall orchestra@orchestra-windows`. Todos registran las mismas herramientas, así que solo puede haber uno.
+
+**1b. Crea la carpeta del hub.** Copia [hub/PROTOCOL.md](hub/PROTOCOL.md) a `D:\Plugin\.orchestra-hub\PROTOCOL.md` y agrega ahí un `.gitignore` con `*`. Si tus proyectos están en otra carpeta, crea el hub dentro de ella y define la variable de entorno `ORCHESTRA_HUB` con su ruta: el hub coordina los archivos que están bajo su carpeta padre. Las dos Orchestras deben apuntar al mismo hub.
 
 Si tienes el CLI `claude` en el PATH, puedes hacer todo esto con el script:
 
 ```powershell
-git clone https://github.com/luisflorest/orchestra-windows; powershell -ExecutionPolicy Bypass -File orchestra-windows\install-windows.ps1
+git clone https://github.com/luisflorest/orchestra-hub; powershell -ExecutionPolicy Bypass -File orchestra-hub\install-windows.ps1
 ```
 
 El script también revisa qué CLI externos tienes y si Orchestra puede usarlos.
@@ -61,26 +63,30 @@ Ejecuta cada CLI una vez en tu terminal para iniciar sesión y aceptar la confia
 
 - **Un CLI aparece como "not installed" aunque está instalado.** Reinicia la app. Si sigue igual, ejecuta `where.exe <cli>` en PowerShell. Si solo aparece un `.cmd`, ese CLI no tiene `.exe` (ver la tabla).
 - **El CLI dice "BLOCKED-PROMPT" o no responde.** Ábrelo una vez en tu terminal y resuelve lo que pida: iniciar sesión, actualizar o confiar en la carpeta.
-- **Después de actualizar, los CLI dejaron de funcionar.** Revisa que el plugin instalado sea `orchestra@orchestra-windows` y no `orchestra@orchestra`.
+- **Después de actualizar, los CLI dejaron de funcionar.** Revisa que el plugin instalado sea `orchestra@orchestra-hub` y no `orchestra@orchestra`.
 
 ## Actualizar
 
 ```
-/plugin marketplace update orchestra-windows
+/plugin marketplace update orchestra-hub
 ```
 
 ```
-/plugin update orchestra@orchestra-windows
+/plugin update orchestra@orchestra-hub
 ```
 
-## Para quien mantiene el fork: traer cambios del original
+## Para quien mantiene el fork: traer cambios
 
-```powershell
-git remote add upstream https://github.com/TheAlejo160/orchestra.git
-```
+Este repo parte de orchestra-windows. Los cambios para Windows y los del original llegan a través de él:
 
 ```powershell
-git fetch upstream; git merge upstream/main
+git remote add windows-fork https://github.com/luisflorest/orchestra-windows.git
 ```
 
-Antes de publicar, revisa los conflictos en `hooks/register.tsx` y busca llamadas nuevas a `/bin/zsh` con `git grep -n "/bin/zsh" hooks/register.tsx`. Cada una necesita su rama para Windows, como `cliArgv` o `readHomeFile`. Luego sube la versión en `.claude-plugin/plugin.json` (por ejemplo `0.16.2-windows.2`). Si no la subes, `/plugin update` no ve el cambio.
+```powershell
+git fetch windows-fork; git merge windows-fork/main
+```
+
+El commit de orchestra-windows que quitó el Hub (`cf13156`) no se debe traer: al mezclar, conserva `hooks/hub.ts` y su integración.
+
+Antes de publicar, revisa los conflictos en `hooks/register.tsx` y busca llamadas nuevas a `/bin/zsh` con `git grep -n "/bin/zsh" hooks/register.tsx`. Cada una necesita su rama para Windows, como `cliArgv` o `readHomeFile`. Luego sube la versión en `.claude-plugin/plugin.json` (por ejemplo `0.16.2-hub.2`). Si no la subes, `/plugin update` no ve el cambio.

@@ -1,6 +1,6 @@
 {
-  "name": "orchestra-windows",
+  "name": "orchestra-hub",
   "owner": { "name": "TheAlejo160", "url": "https://github.com/TheAlejo160" },
-  "description": "The orchestra mod for Claude Code, patched to run its external CLI agents on Windows",
+  "description": "The orchestra mod for Claude Code on Windows, coordinated with Antigravity's Orchestra through a shared hub",
   "plugins": [{ "name": "orchestra", "source": "./", "description": "Multi-agent orchestra with a live pane, file guard, shared board, Haiku relay and lean mode" }]
 }
