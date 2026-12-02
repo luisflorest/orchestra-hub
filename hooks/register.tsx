@@ -94,6 +94,29 @@ const LEAN_AGENT = `Lean rules (save tokens and the person's limits):
 
 const isLean = async ($: EngineInterface) => (await $.store.get('lean').catch(() => undefined)) !== false
 
+// --- Saver mode: from 75% of the weekly Claude limit the chat delegates all it can, Gemini first ------------------
+const SAVER_AT = 75
+type SaverSetting = 'auto' | 'on' | 'off'
+const saverSetting = async ($: EngineInterface): Promise<SaverSetting> => {
+  const v = await $.store.get('saver').catch(() => undefined)
+  return v === 'on' || v === 'off' ? v : 'auto'
+}
+/** The most used of this chat's weekly Claude windows (all models, Opus, Sonnet), a passed reset counting as empty. */
+const weeklyUsed = (claude: OrchestraLimit[], now: number) =>
+  Math.max(0, ...claude.filter(l => /^seven_day/.test(l.kind)).map(l => current(l, now).percentUsed))
+const saverOn = async ($: EngineInterface, claude: OrchestraLimit[], now: number) => {
+  const s = await saverSetting($)
+  return s === 'on' || (s === 'auto' && weeklyUsed(claude, now) >= SAVER_AT)
+}
+
+const SAVER = `# Orchestra saver mode
+This chat's weekly Claude limit is ${SAVER_AT}% or more used (or the person turned saver mode on). Until it resets, spend as little Claude as possible. Where this differs from the guidance above, this wins:
+- Delegate every part an external agent can do, single-step tasks included: implementation, reads, searches, plans, reviews, text. Keep here only what needs this chat's own tools, skills or context, the brief and a short check of the result.
+- First pick: agy (Gemini, the quota with the most room each week). gemini-4-argon-* for hard work, gemini-4-hydrogen-* for the rest, agy:claude-* when a part needs a Claude model. If agy is near its own limit or refuses, then opencode free models, then codex.
+- No Claude Code subagents (Agent tool), except haiku at low effort for a small part only this chat can do. Never an opus or sonnet subagent, and no orchestra:reviewer: reviews go to another external provider.
+- Lowest effort that does the job. Shortest replies, read only the parts of files you need, trust agent digests, no re-checking their work yourself.
+- Say once, in your first reply in this mode, that saver mode is on and why.`
+
 const ROLES = [
   {
     name: 'architect',
@@ -1598,7 +1621,7 @@ export const register: Register = on => {
       },
       isDeferred: false,
     })
-    await $.command.register({ name: 'orchestra', description: 'Show the orchestra pane; "/orchestra lean on|off" toggles lean mode' })
+    await $.command.register({ name: 'orchestra', description: 'Show the orchestra pane; "/orchestra lean on|off" toggles lean mode; "/orchestra saver on|off|auto" sets saver mode' })
     void $.ui.open({ id: PANE, title: 'Orchestra' })
     const { rateLimits, context } = await $.session.usage()
     // A resumed session already has a filled window: show it before the first new reply names the model.
@@ -1646,6 +1669,13 @@ export const register: Register = on => {
       $.ui.invalidate('ui.render')
       return { text: `Orchestra lean mode ${isOn ? 'on' : 'off'}: this chat and new external agents now; Claude subagent roles from the next session.` }
     }
+    if (word === 'saver') {
+      const setting: SaverSetting = value === 'on' || value === 'off' ? value : 'auto'
+      await $.store.set('saver', setting)
+      const used = weeklyUsed(await read($, limits), await $.clock.now())
+      const active = setting === 'on' || (setting === 'auto' && used >= SAVER_AT)
+      return { text: `Orchestra saver mode ${setting} (weekly Claude ${Math.round(used)}% used, auto from ${SAVER_AT}%): ${active ? 'active, delegating all it can, Gemini first' : 'not active'}.` }
+    }
     await $.store.set('paneClosed', false).catch(() => {})
     await $.ui.open({ id: PANE, title: 'Orchestra' })
     return { text: 'Orchestra pane opened. /orchestra lean [on|off] toggles lean mode.' }
@@ -1657,7 +1687,8 @@ export const register: Register = on => {
     const now = await $.clock.now()
     const text = routing(await liveCatalog($), usageLines(await read($, limits), await read($, quotas), await premiumUsed($), now), now)
     const lean = (await isLean($)) ? [{ id: 'orchestra:lean', text: LEAN_ORCHESTRATOR, scope: 'session' as const }] : []
-    return { sections: [...sections, { id: 'orchestra:routing', text, scope: 'session' as const }, ...lean] }
+    const saver = (await saverOn($, await read($, limits), now)) ? [{ id: 'orchestra:saver', text: SAVER, scope: 'session' as const }] : []
+    return { sections: [...sections, { id: 'orchestra:routing', text, scope: 'session' as const }, ...lean, ...saver] }
   })
 
   on('session.measure', async ($, e, next) => {
