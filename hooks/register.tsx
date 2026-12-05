@@ -194,8 +194,8 @@ const ROLE_OF: Record<OrchestraProvider, string> = {
 const TIER_MATCH: Record<Tier, RegExp> = {
   // Codex lists only its newest generation (newestPerLine), so the line name alone picks the tier.
   complex: /opus|fable|gpt-[\d.]+-(astra|sol)$|gemini-4|argon|(^|[/-])k3$/,
-  medium: /sonnet|gpt-[\d.]+-(sol|terra)$|gemini-4-hydrogen-(high|medium)$|deepseek|big-pickle|nemotron-3-ultra|glm|qwen3-coder|kimi-k2|kimi-for-coding$|k3-256k|^auto$/,
-  small: /haiku|gemini-4-hydrogen-low$|gpt-[\d.]+-luna$|deepseek|lightning|beam|mimo|minimax|flint|super-vl|nano/,
+  medium: /sonnet|gpt-[\d.]+-(sol|terra)$|gemini-4-hydrogen-(high|medium)$|deepseek|big-pickle|nemotron-3-ultra|mistral-large|step-5|glm|qwen3-coder|kimi-k2|kimi-for-coding$|k3-256k|^auto$/,
+  small: /haiku|gemini-4-hydrogen-low$|gpt-[\d.]+-luna$|deepseek|lightning|beam|mimo|minimax|flint|super-vl|nano|laguna|inkling/,
 }
 const TIER_NAMES: Record<Tier, string> = {
   complex: 'Complex (architecture, hard logic, big features, final review)',
