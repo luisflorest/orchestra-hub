@@ -194,7 +194,7 @@ const ROLE_OF: Record<OrchestraProvider, string> = {
 const TIER_MATCH: Record<Tier, RegExp> = {
   // Codex lists only its newest generation (newestPerLine), so the line name alone picks the tier.
   complex: /opus|fable|gpt-[\d.]+-(astra|sol)$|gemini-4|argon|(^|[/-])k3$/,
-  medium: /sonnet|gpt-[\d.]+-(sol|terra)$|gemini-4-hydrogen-(high|medium)$|deepseek|big-pickle|nemotron-3-ultra|glm|kimi-for-coding$|k3-256k|^auto$/,
+  medium: /sonnet|gpt-[\d.]+-(sol|terra)$|gemini-4-hydrogen-(high|medium)$|deepseek|big-pickle|nemotron-3-ultra|glm|qwen3-coder|kimi-k2|kimi-for-coding$|k3-256k|^auto$/,
   small: /haiku|gemini-4-hydrogen-low$|gpt-[\d.]+-luna$|deepseek|lightning|beam|mimo|minimax|flint|super-vl|nano/,
 }
 const TIER_NAMES: Record<Tier, string> = {
@@ -696,11 +696,12 @@ const parseOpencodeModels = (stdout: string): OrchestraModel[] =>
   stdout
     .split('\n')
     .map(line => line.trim())
-    .filter(id => /^[\w.-]+\/[\w.:-]+$/.test(id) && !id.startsWith('github-copilot/'))
+    // NVIDIA NIM ids carry the vendor too: nvidia/qwen/qwen3-coder-….
+    .filter(id => /^[\w.-]+\/[\w.:-]+(\/[\w.:-]+)?$/.test(id) && !id.startsWith('github-copilot/'))
     .map(id => ({
       provider: 'opencode' as const,
       id,
-      name: (id.split('/')[1] ?? id).replace(/-free$/, ' (free)'),
+      name: (id.split('/').slice(1).join('/') || id).replace(/-free$/, ' (free)'),
       // shortcut: the CLI does not report windows; 200k is a floor most of them clear.
       window: 200_000,
       efforts: [],
