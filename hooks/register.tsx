@@ -852,6 +852,58 @@ const blockRefused = async ($: EngineInterface, provider: OrchestraExternal, mod
 // Codex writes its plan's windows into every session log; the newest log that has them is the last reading.
 const CODEX_LIMITS = `setopt nullglob; for f in $HOME/.codex/sessions/*/*/*/rollout-*.jsonl(.om[1,30]); do l=$(grep '"rate_limits":{' "$f" | grep -v '"primary":null' | tail -1); [ -n "$l" ] && { print -r -- "$l"; exit 0 }; done; exit 1`
 
+// The same reading on Windows, where $.fs stops at the project; no double quotes, so it passes through argv intact.
+const CODEX_LIMITS_PS = String.raw`$f = Get-ChildItem -Path (Join-Path $env:USERPROFILE '.codex\sessions') -Recurse -Filter 'rollout-*.jsonl' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 30; foreach ($x in $f) { $l = Select-String -Path $x.FullName -Pattern '.rate_limits.:\{' | Where-Object { $_.Line -notmatch '.primary.:null' } | Select-Object -Last 1; if ($l) { $l.Line; exit 0 } }; exit 1`
+
+/** Early warning for Codex and each Antigravity group: a note from 70%, a strong warning from 85%, held by Orchestra from 95% until the window resets. */
+const QUOTA_NOTE = 70
+const QUOTA_WARN = 85
+const QUOTA_STOP = 95
+
+const quotaWarning = (who: string, windows: OrchestraLimit[], now: number) => {
+  const w = windows.map(x => current(x, now)).sort((a, b) => b.percentUsed - a.percentUsed)[0]
+  if (w === undefined || w.percentUsed < QUOTA_NOTE) return ''
+  const what = `${who} ${LIMIT_NAMES[w.kind] ?? w.kind} limit ${Math.round(w.percentUsed)}% used${w.resetsAt ? `, resets ${clockAt(Date.parse(w.resetsAt), now)}` : ''}`
+  return w.percentUsed >= QUOTA_WARN ? ` WARNING: ${what}; send the remaining parts to opencode (free).` : ` Note: ${what}.`
+}
+
+/** The early-warning text for a launch: Codex's windows, or the Antigravity group its model spends. */
+const startWarning = async ($: EngineInterface, provider: OrchestraExternal, model: string) => {
+  const q = await read($, quotas)
+  const now = await $.clock.now()
+  if (provider === 'codex') return quotaWarning('Codex', q.codex?.windows ?? [], now)
+  // agy's default model is a Gemini one.
+  const g = provider === 'agy' ? (agyGroupOf(q.agy, model) ?? (model === 'default' ? q.agy?.groups?.find(x => /gemini/i.test(x.name)) : undefined)) : undefined
+  return g ? quotaWarning(`Antigravity ${g.name}`, g.windows, now) : ''
+}
+
+/** The Antigravity group (Gemini models, or Claude and GPT models) a model spends. */
+const agyGroupOf = (q: OrchestraQuota | undefined, id: string) => q?.groups?.find(g => inAgyGroup(g, id))
+// Listed names ("Gemini 4 Neon") prefix most ids; "Orchestrator (Argon)" is gemini-pro-orchestrator-argon, so any gemini id joins the Gemini group.
+const inAgyGroup = (g: { name: string; models: string[] }, id: string) =>
+  g.models.some(name => slug(id).startsWith(slug(name))) || (/gemini/i.test(id) && /gemini/i.test(g.name))
+
+/** `agy usage --json`: each group's buckets as fractions left; a 1970 reset means the window has not started. */
+const parseAgyUsageJson = (json: string, now: number): OrchestraQuota | undefined => {
+  type B = { window?: string; remaining_fraction?: number; reset_time?: string }
+  const d = JSON.parse(json) as { command?: { data?: { groups?: { name?: string; description?: string; buckets?: B[] }[] } } }
+  const groups = (d.command?.data?.groups ?? []).flatMap(g => {
+    const windows = (g.buckets ?? [])
+      .filter(b => typeof b.remaining_fraction === 'number')
+      .map(b => {
+        const reset = Date.parse(b.reset_time ?? '')
+        return {
+          kind: b.window === '5h' ? 'five_hour' : 'seven_day',
+          percentUsed: Math.round((1 - b.remaining_fraction!) * 10_000) / 100,
+          ...(reset > 0 ? { resetsAt: new Date(reset).toISOString() } : {}),
+        }
+      })
+    const listed = /Models within this group:\s*(.+)$/.exec(g.description ?? '')?.[1]
+    return windows.length > 0 && g.name ? [{ name: g.name, models: listed ? listed.split(/,\s*/) : [g.name], windows }] : []
+  })
+  return groups.length > 0 ? { windows: [], groups, source: 'agy usage --json', at: now } : undefined
+}
+
 const windowKind = (minutes: number) =>
   minutes === 300 ? 'five_hour' : minutes === 10_080 ? 'seven_day' : minutes % 1440 === 0 ? `${minutes / 1440}d` : `${Math.round(minutes / 60)}h`
 
@@ -1043,35 +1095,53 @@ const loadQuotas = ($: EngineInterface) => {
 }
 
 const readQuotas = async ($: EngineInterface) => {
-  // Every reader below runs through /bin/zsh and a Unix pty: on Windows the Quotas card stays empty instead.
-  if (await isWindows($)) return
   const now = await $.clock.now()
+  const win = await isWindows($)
   const run = async (script: string, parse: (out: string, now: number) => OrchestraQuota | undefined) => {
-    const r = await $.process.run(['/bin/zsh', '-lc', script], { timeoutMs: 20_000 })
-    return r.exitCode === 0 ? parse(r.stdout, now) : undefined
+    const r = await $.process.run(win ? ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script] : ['/bin/zsh', '-lc', script], { timeoutMs: 20_000 })
+    return r.exitCode === 0 ? parse(r.stdout.trim(), now) : undefined
+  }
+  const has = new Set((await read($, catalog)).map(m => m.provider))
+  // `agy usage --json` needs no terminal, so it works on Windows too.
+  const agyJson = async () => {
+    const argv = await cliArgv($, ['agy', 'usage', '--json'])
+    if (argv === null) return undefined
+    const r = await $.process.run(argv, { timeoutMs: 30_000 })
+    return r.exitCode === 0 ? parseAgyUsageJson(r.stdout.trim(), now) : undefined
+  }
+  if (win) {
+    // shortcut: on Windows Codex is read from its session log and agy from `agy usage --json`; Copilot and Kimi need zsh and a Unix pty, so they stay empty there.
+    const [codex, agy] = await Promise.all([
+      run(CODEX_LIMITS_PS, parseCodexLimits).catch(() => undefined),
+      has.has('agy') ? agyJson().catch(() => undefined) : undefined,
+    ])
+    return applyQuotas($, { codex, agy }, now)
   }
   const screen = async (cli: string[], command: string, parse: (out: string, now: number) => OrchestraQuota | undefined) => {
     const r = await ptyUsage($, cli, command)
     return r.text !== undefined ? parse(r.text, now) : undefined
   }
-  const has = new Set((await read($, catalog)).map(m => m.provider))
   const [codexScreen, codexLog, copilot, agy, kimi] = await Promise.all([
     has.has('codex') ? screen(['codex', '-c', 'check_for_update_on_startup=false'], '/status', parseCodexStatus).catch(() => undefined) : undefined,
     run(CODEX_LIMITS, parseCodexLimits).catch(() => undefined),
     run('command -v gh >/dev/null && gh api /copilot_internal/user', parseCopilotQuota).catch(() => undefined),
-    has.has('agy') ? screen(['agy'], '/usage', parseAgyUsage).catch(() => undefined) : undefined,
+    has.has('agy') ? agyJson().catch(() => undefined).then(j => j ?? screen(['agy'], '/usage', parseAgyUsage).catch(() => undefined)) : undefined,
     has.has('kimi') ? screen(['kimi'], '/usage', parseKimiUsage).catch(() => undefined) : undefined,
   ])
-  const codex = codexScreen ?? codexLog
-  const fresh = { codex, copilot, agy, kimi }
+  await applyQuotas($, { codex: codexScreen ?? codexLog, copilot, agy, kimi }, now)
+}
+
+const applyQuotas = async ($: EngineInterface, fresh: Partial<Record<OrchestraExternal, OrchestraQuota | undefined>>, now: number) => {
+  const { codex, copilot, agy } = fresh
   await update($, quotas, q => ({ ...q, ...Object.fromEntries(Object.entries(fresh).filter(([, v]) => v !== undefined)) }))
   $.ui.invalidate('ui.render')
   for (const [provider, q] of [['codex', codex], ['copilot', copilot]] as const) {
-    const full = q?.windows.find(w => w.percentUsed >= 100 && w.resetsAt !== undefined && Date.parse(w.resetsAt) > now)
+    const stop = provider === 'codex' ? QUOTA_STOP : 100
+    const full = q?.windows.find(w => w.percentUsed >= stop && w.resetsAt !== undefined && Date.parse(w.resetsAt) > now)
     if (full?.resetsAt) {
-      const reason = `${LIMIT_NAMES[full.kind] ?? full.kind} limit used up`
+      const reason = full.percentUsed >= 100 ? `${LIMIT_NAMES[full.kind] ?? full.kind} limit used up` : `${LIMIT_NAMES[full.kind] ?? full.kind} limit ${Math.round(full.percentUsed)}% used, held by Orchestra from ${stop}%`
       await changeBlocks($, blocks => ({ ...blocks, [provider]: { reason, until: Date.parse(full.resetsAt!), kind: 'limit', at: q!.at } }))
-    } else if (q !== undefined && q.windows.length > 0 && q.windows.every(w => current(w, now).percentUsed < 100)) {
+    } else if (q !== undefined && q.windows.length > 0 && q.windows.every(w => current(w, now).percentUsed < stop)) {
       // Room again in a reading taken after the refusal: its limit block no longer holds (an older reading proves nothing).
       await changeBlocks($, blocks => {
         const b = blocks[provider]
@@ -1086,14 +1156,15 @@ const readQuotas = async ($: EngineInterface) => {
     await changeBlocks($, blocks => {
       const next = { ...blocks }
       for (const g of agy.groups ?? []) {
-        const mine = ids.filter(id => g.models.some(name => slug(id).startsWith(slug(name))))
-        const full = g.windows.filter(w => w.percentUsed >= 100 && w.resetsAt !== undefined && Date.parse(w.resetsAt) > now)
+        const mine = ids.filter(id => inAgyGroup(g, id))
+        const full = g.windows.filter(w => w.percentUsed >= QUOTA_STOP && w.resetsAt !== undefined && Date.parse(w.resetsAt) > now)
         const last = full.map(w => Date.parse(w.resetsAt!)).sort((a, b) => b - a)[0]
         for (const id of mine) {
           const key = `agy:${id}`
           if (last !== undefined) {
             const w = full.find(x => Date.parse(x.resetsAt!) === last)!
-            next[key] = { reason: `${g.name}: ${LIMIT_NAMES[w.kind] ?? w.kind} limit used up`, until: last, kind: 'limit', at: now }
+            const state = w.percentUsed >= 100 ? 'used up' : `${Math.round(w.percentUsed)}% used, held by Orchestra from ${QUOTA_STOP}%`
+            next[key] = { reason: `${g.name}: ${LIMIT_NAMES[w.kind] ?? w.kind} limit ${state}`, until: last, kind: 'limit', at: now }
           } else if (next[key] && (next[key]!.kind ?? kindOf(next[key]!.reason)) !== 'refused') {
             // The group has room again: a past limit or credits refusal no longer holds.
             delete next[key]
@@ -1226,6 +1297,30 @@ ${(await read($, notes)).slice(-30).map(line).join('\n') || '- none'}
 
 // shortcut: a stop is noticed on the child's next output; a silent child runs until it writes or exits.
 const stopRequested = new Set<string>()
+// Wakes a run whose CLI is silent: a stop, or the start watchdog. A stop that waited for the next output never came for a hung CLI.
+const wakers = new Map<string, { wake: () => void; startedAt: number; firstOut?: number }>()
+const stalled = new Set<string>()
+// A CLI with no output 5 minutes after start is hung (seen with OpenCode's free models); its model rests 30 minutes.
+const STALL_MS = 300_000
+const STALL_REST_MS = 1_800_000
+const LAUNCH_LOG = `${DIR}/launches.jsonl`
+
+/** Called every 30 s: wakes the runs still silent past STALL_MS. */
+const checkStalls = (now: number) => {
+  for (const [id, w] of wakers) {
+    if (w.firstOut === undefined && now - w.startedAt > STALL_MS) {
+      stalled.add(id)
+      w.wake()
+    }
+  }
+}
+
+/** One line per run (model, brief size, time to first output, result), to tell a model's bad day from a brief too big. */
+// shortcut: read-and-rewrite can drop a line when two runs end in the same instant; fine for a trend log.
+const logLaunch = async ($: EngineInterface, entry: Record<string, unknown>) => {
+  const old = (await $.fs.exists(LAUNCH_LOG).catch(() => false)) ? String(await $.fs.read(LAUNCH_LOG).catch(() => '')) : ''
+  await writeShared($, LAUNCH_LOG, `${[...old.split('\n').filter(Boolean).slice(-499), JSON.stringify(entry)].join('\n')}\n`)
+}
 
 const effortInName = (model: string) => /-(low|medium|high)$/.exec(model)?.[1]
 
@@ -1441,14 +1536,24 @@ const runExternal = async ($: EngineInterface, id: string, input: DelegateInput,
     }
   }
 
+  const startedAt = await $.clock.now()
+  let firstOut: number | undefined
   try {
     const argv = await cliArgv($, argvFor(input, prompt, reportPath))
     if (argv === null) throw new Error(`${provider} is not on PATH here as a program this host can run`)
     // §6: the child knows it is one hop further, so an Orchestra it starts does not delegate back.
     const child = $.process.spawn({ argv, env: { ORCHESTRA_HOP: String(hop + 1) } })
     const it = child[Symbol.asyncIterator]()
+    let wake = () => {}
+    const woken = new Promise<'wake'>(resolve => (wake = () => resolve('wake')))
+    wakers.set(id, { wake, startedAt })
     for (;;) {
-      const step = await it.next()
+      const step = await Promise.race([it.next(), woken])
+      if (step === 'wake') {
+        void Promise.resolve(it.return?.(undefined as never)).catch(() => {})
+        error = stalled.has(id) ? `no output ${STALL_MS / 60_000} min after start (hung)` : 'stopped'
+        break
+      }
       if (step.done) {
         ended = step.value
         break
@@ -1456,6 +1561,11 @@ const runExternal = async ($: EngineInterface, id: string, input: DelegateInput,
       if (step.value.stream === 'stderr') {
         stderr = (stderr + step.value.text).slice(-2000)
       } else {
+        if (firstOut === undefined) {
+          firstOut = await $.clock.now()
+          const w = wakers.get(id)
+          if (w) w.firstOut = firstOut
+        }
         buffer += step.value.text
         const lines = buffer.split('\n')
         buffer = lines.pop() ?? ''
@@ -1472,6 +1582,8 @@ const runExternal = async ($: EngineInterface, id: string, input: DelegateInput,
     error = `could not start ${provider}: ${String(err)}`
   }
   stopRequested.delete(id)
+  wakers.delete(id)
+  const hung = stalled.delete(id)
 
   // The file the agent (or the CLI) wrote wins; the streamed answer is the fallback.
   const written = (await $.fs.exists(reportPath).catch(() => false)) ? await $.fs.read(reportPath).catch(() => '') : ''
@@ -1484,9 +1596,23 @@ const runExternal = async ($: EngineInterface, id: string, input: DelegateInput,
       ? `ended without a report (last step: ${trail.at(-1) ?? 'none'})`
       : ''
   const agent = (await read($, agents))[id]
-  // A stop is the person's choice, not a refusal: it neither blocks the model nor retries.
-  const refused =
-    exitFailed && error !== 'stopped' ? await blockRefused($, provider, input.model ?? 'default', `${error}\n${stderr}`).catch(() => undefined) : undefined
+  const endedAt = await $.clock.now()
+  await logLaunch($, {
+    at: new Date(startedAt).toISOString(),
+    provider,
+    model: input.model ?? 'default',
+    briefChars: (input.task ?? '').length,
+    firstOutputS: firstOut === undefined ? null : Math.round((firstOut - startedAt) / 1000),
+    seconds: Math.round((endedAt - startedAt) / 1000),
+    result: failed ? oneLine(why, 120) : 'ok',
+  }).catch(() => {})
+  // A hung start rests the model and retries on another; a stop is the person's choice: it neither blocks the model nor retries.
+  if (hung && input.model) {
+    await changeBlocks($, b => ({ ...b, [`${provider}:${input.model}`]: { reason: 'no output after start (hung)', until: endedAt + STALL_REST_MS, kind: 'limit', at: endedAt } })).catch(() => {})
+  }
+  const refused = hung
+    ? input.model ? ('model' as const) : undefined
+    : exitFailed && error !== 'stopped' ? await blockRefused($, provider, input.model ?? 'default', `${error}\n${stderr}`).catch(() => undefined) : undefined
   // A refused model gets one retry on another model of the same CLI and tier before anyone hears of it.
   const next = refused === 'model' && !input.retried ? fallbackFor(await liveCatalog($), provider, input.model ?? '') : undefined
   if (next !== undefined) {
@@ -1494,7 +1620,7 @@ const runExternal = async ($: EngineInterface, id: string, input: DelegateInput,
     const keepEffort = input.effort !== undefined && next.efforts.includes(input.effort)
     const retry: DelegateInput = { ...rest, ...(keepEffort ? { effort: input.effort } : {}), model: next.id, retried: true, retriedFrom: input.model ?? 'default' }
     await patchAgent($, id, { model: next.id, effort: effortInName(next.id) ?? retry.effort ?? 'default', doing: `retrying on ${next.id}` })
-    await logEvent($, { kind: 'note', from: label, text: `${input.model} refused by the account, retrying on ${next.id}` })
+    await logEvent($, { kind: 'note', from: label, text: `${input.model} ${hung ? 'hung at start' : 'refused by the account'}, retrying on ${next.id}` })
     // The first try's report file must not pass for the retry's.
     await writeShared($, reportPath, '').catch(() => {})
     return runExternal($, id, retry, label, from, prompt, reportPath)
@@ -1597,6 +1723,8 @@ const startExternal = async ($: EngineInterface, input: DelegateInput) => {
   const provider = input.provider
   if (provider === undefined || !EXTERNAL.includes(provider)) return { result: `Error: provider must be one of ${EXTERNAL.map(p => `"${p}"`).join(', ')}.` }
   if (!input.task?.trim()) return { result: 'Error: task is required.' }
+  // A fresh Codex reading before every launch: the 15-minute one can miss a window filling up mid-batch.
+  if (provider === 'codex' || provider === 'agy') await loadQuotas($).catch(() => {})
   const known = (await liveCatalog($)).filter(m => m.provider === provider)
   // Copilot is always auto; an OpenCode task with no model goes to the free DeepSeek one.
   if (provider === 'copilot') {
@@ -1608,13 +1736,17 @@ const startExternal = async ($: EngineInterface, input: DelegateInput) => {
   }
   if (known.length === 0) return { result: `Error: ${provider} is not installed or reported no models on this machine.` }
   const open = known.filter(m => m.blocked === undefined)
-  if (open.length === 0) return { result: `Error: ${provider} is refusing this account right now (${known[0]?.blocked}). Use another provider.` }
+  if (open.length === 0) {
+    const until = known[0]?.blockedUntil
+    const back = until ? `, free again ${clockAt(until, await $.clock.now())}` : ''
+    return { result: `Error: ${provider} is refusing this account right now (${known[0]?.blocked}${back}). Use another provider${provider === 'codex' ? ', such as opencode (free)' : ''}.` }
+  }
   const picked = known.find(m => m.id === input.model)
   if (input.model && picked === undefined) {
     return { result: `Error: ${provider} has no model "${input.model}". Available: ${open.map(m => m.id).join(', ')}.` }
   }
   if (picked?.blocked !== undefined) {
-    return { result: `Error: ${provider} model "${input.model}" was refused by this account (${picked.blocked}). Available: ${open.map(m => m.id).join(', ')}.` }
+    return { result: `Error: ${provider} model "${input.model}" was refused by this account (${picked.blocked}${picked.blockedUntil ? `, free again ${clockAt(picked.blockedUntil, await $.clock.now())}` : ''}). Available: ${open.map(m => m.id).join(', ')}.` }
   }
 
   const live = await read($, agents)
@@ -1657,7 +1789,7 @@ const startExternal = async ($: EngineInterface, input: DelegateInput) => {
     await $.prompt.submit({ text: `orchestra: external agent "${label}" crashed in the mod: ${String(err)}` }).catch(() => {})
   })
   return {
-    result: `Started ${PROVIDER_NAMES[provider]} agent "${label}" (id ${id}, model ${model}, effort ${effort}) in the background. Its report goes to ${reportPath} and to the board for ${input.reportTo ?? from}${from === 'orchestrator' ? ', and comes back to you as a message' : ''}${input.review ? `; a ${PROVIDER_NAMES[input.review]} reviewer checks it when it finishes` : ''}. Stop it with action "stop", id "${id}".`,
+    result: `Started ${PROVIDER_NAMES[provider]} agent "${label}" (id ${id}, model ${model}, effort ${effort}) in the background. Its report goes to ${reportPath} and to the board for ${input.reportTo ?? from}${from === 'orchestrator' ? ', and comes back to you as a message' : ''}${input.review ? `; a ${PROVIDER_NAMES[input.review]} reviewer checks it when it finishes` : ''}. Stop it with action "stop", id "${id}".${await startWarning($, provider, model)}`,
   }
 }
 
@@ -1730,6 +1862,7 @@ export const register: Register = on => {
     }
     // Keeps the reset countdowns current between measurements.
     $.clock.every(60_000, () => $.ui.invalidate('ui.render'))
+    $.clock.every(30_000, () => void $.clock.now().then(checkStalls).catch(() => {}))
     // Each CLI's own usage screen, read in a hidden terminal: now, then every 15 minutes and after each run.
     void loadQuotas($).catch(() => {})
     $.clock.every(900_000, () => void loadQuotas($).catch(() => {}))
@@ -1929,7 +2062,8 @@ export const register: Register = on => {
       if (!agent.isRunning) return { result: `"${agent.label}" already finished.` }
       stopRequested.add(agent.id)
       await patchAgent($, agent.id, { doing: 'stopping' })
-      return { result: `Stopping "${agent.label}"; it ends on its next output.` }
+      wakers.get(agent.id)?.wake()
+      return { result: `Stopping "${agent.label}" now.` }
     }
     if (action === 'probe') return { result: await probeModels($, input.provider) }
     if (action === 'list') {
