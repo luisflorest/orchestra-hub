@@ -179,7 +179,8 @@ const ROLES = [
 type Tier = 'complex' | 'medium' | 'small'
 
 // What each kind of work is for, as the person split it.
-const DEEPSEEK_HINT = 'the free DeepSeek model (opencode/deepseek-…-free, the default when you name none)'
+// Measured 8 Dec 2026: Nemotron 3 Ultra answered in 9 s and passed the RUT task; DeepSeek free hung.
+const DEEPSEEK_HINT = 'Nemotron 3 Ultra (nvidia/nvidia/nemotron-3-ultra-…, the default when you name none; then the OpenRouter :free one, then the free DeepSeek)'
 
 const ROLE_OF: Record<OrchestraProvider, string> = {
   claude: 'complex work: architecture, hard logic, cross-cutting changes, final integration. It spends this chat\'s 5-hour and weekly limits, so keep it for what needs it',
@@ -211,7 +212,10 @@ const neverPick = (m: OrchestraModel) => NEVER_PICK[m.provider]?.test(m.id) ?? f
 // What a refused model of that CLI falls back to first, in order.
 const FALLBACK_FIRST: Partial<Record<OrchestraExternal, string[]>> = {
   agy: ['gemini-4-hydrogen-high', 'gemini-4-hydrogen-xhigh', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-low'],
+  opencode: ['nvidia/nvidia/nemotron-3-ultra-550b-a55b', 'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free'],
 }
+// An OpenCode task with no model: the first of these that is open.
+const OPENCODE_DEFAULT = [/^nvidia\/.*nemotron-3-ultra/, /^openrouter\/.*nemotron-3-ultra.*:free$/, /deepseek.*free/]
 
 const tierLine = (all: OrchestraModel[], tier: Tier) => {
   const external = all.filter(m => m.blocked === undefined && !neverPick(m) && TIER_MATCH[tier].test(m.id)).map(m => `${m.provider}:${m.id}`)
@@ -258,7 +262,7 @@ ${ROLES.map(r => `- orchestra:${r.name} (default ${r.model}, effort ${r.effort})
 External CLI agents (mcp__orchestra__delegate): they run in the background, show in the orchestra pane, claim the files you give them, read the live board in .orchestra/BOARD.md, and leave a report in .orchestra/reports/ that comes back to you as a message. Set reportTo to whoever acts on the report and review to a different provider than the author. Models on this machine:
 - codex: ${modelList(all, 'codex', now)}. Only the newest generation of each line is listed: never ask for an older one. Effort medium or high by default, ultra only for the hardest work; fast: true doubles speed at higher usage.
 - agy: ${modelList(all, 'agy', now)}. Gemini 4 Argon for hard work, Gemini 4 Hydrogen (high by default) for the rest, never Gemini 3.8 Flash, Claude Opus/Sonnet here before a Claude Code subagent, GPT-OSS for cheap drafts; the id carries its effort.
-- opencode (pass the full id): ${modelList(all, 'opencode', now)}. Default and first pick: the DeepSeek free model. flint is slow.
+- opencode (pass the full id): ${modelList(all, 'opencode', now)}. Default and first pick: Nemotron 3 Ultra on NVIDIA, then on OpenRouter :free, then the DeepSeek free model. flint is slow.
 - copilot: always auto (Copilot picks the model from what the plan allows); do not pass model or effort.
 - kimi: ${modelList(all, 'kimi', now)}.
 - A model the account refuses (plan, credits, sign-in) is marked and left out for a while, and the agent retries once on another model of that CLI by itself. delegate action "probe" (with or without provider) re-checks which models answer, at the cost of one tiny prompt each.
@@ -1726,13 +1730,13 @@ const startExternal = async ($: EngineInterface, input: DelegateInput) => {
   // A fresh Codex reading before every launch: the 15-minute one can miss a window filling up mid-batch.
   if (provider === 'codex' || provider === 'agy') await loadQuotas($).catch(() => {})
   const known = (await liveCatalog($)).filter(m => m.provider === provider)
-  // Copilot is always auto; an OpenCode task with no model goes to the free DeepSeek one.
+  // Copilot is always auto; an OpenCode task with no model goes to Nemotron 3 Ultra, else the free DeepSeek.
   if (provider === 'copilot') {
     const { effort: _, ...rest } = input
     input = { ...rest, model: 'auto' }
   } else if (provider === 'opencode' && !input.model) {
-    const deepseek = known.find(m => m.blocked === undefined && /deepseek.*free/.test(m.id))
-    if (deepseek) input = { ...input, model: deepseek.id }
+    const pick = OPENCODE_DEFAULT.map(re => known.find(m => m.blocked === undefined && re.test(m.id))).find(m => m !== undefined)
+    if (pick) input = { ...input, model: pick.id }
   }
   if (known.length === 0) return { result: `Error: ${provider} is not installed or reported no models on this machine.` }
   const open = known.filter(m => m.blocked === undefined)

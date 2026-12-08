@@ -444,7 +444,7 @@ test('OpenCode, Copilot and Kimi models are read from their CLIs, and a model th
   await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'copilot', write: false, label: 'cp2', task: 'Review' } as never)
   await new Promise(resolve => setTimeout(resolve, 60))
   expect(runs[2]).toContain('--deny-tool=write')
-  // An OpenCode task that names no model runs on the free DeepSeek one.
+  // An OpenCode task that names no model runs on Nemotron 3 Ultra; with none installed, on the free DeepSeek one.
   await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'opencode', label: 'ds', task: 'Draft', write: false } as never)
   await new Promise(resolve => setTimeout(resolve, 10))
   expect(runs[3]).toContain('-m opencode/deepseek-v4.1-flash-free')
