@@ -2313,6 +2313,15 @@ export const register: Register = on => {
         </Text>
       )
     }
+    // A refusal or failure in two words: the full reason is too long for one pane row.
+    const shortError = (why: string) =>
+      /deprecat/i.test(why) ? 'retirado'
+      : /high demand|rate.?limit|overload|too many|\b429\b|temporarily/i.test(why) ? 'saturado'
+      : /credit|billing|payment|subscription|prepay/i.test(why) ? 'requiere pago'
+      : /unauthori|forbidden|\b40[13]\b|not logged|auth/i.test(why) ? 'sin acceso'
+      : /unavailable|not available|does not exist|not found|\b404\b/i.test(why) ? 'no disponible'
+      : /timeout|timed out|hung|no output|HooksError|process\.run/i.test(why) || why === '' ? 'no responde'
+      : 'error'
     // OpenCode's models, the person's order first, each with its last check (probe or real run).
     const health = await readHealth($).catch((): Health => ({}))
     const modelHealthRows = (models: OrchestraModel[]) => {
@@ -2320,24 +2329,23 @@ export const register: Register = on => {
       const usable = (m: OrchestraModel) => m.blocked === undefined && healthy(health, `opencode:${m.id}`, now)
       const ordered = opencodeOrder(models, health, now)
       const sorted = [...ordered.filter(usable), ...ordered.filter(m => !usable(m))]
-      const PLACE = ['1°', '2°', '3°']
       return sorted.map((m, i) => {
         const check = health[`opencode:${m.id}`]
         const r = usable(m) ? i : 99
         const [mark, color, text] =
           m.blocked !== undefined
-            ? ['✗', 'red', `bloqueado · ${oneLine(m.blocked, 40)}`]
+            ? ['✗', 'red', `bloqueado · ${shortError(m.blocked)}`]
             : check === undefined
               ? ['·', 'gray', 'sin revisar aún']
               : check.ok
                 ? ['✓', 'green', `${check.s ?? '?'} s`]
-                : ['✗', 'red', oneLine(check.why ?? 'sin respuesta', 40)]
+                : ['✗', 'red', shortError(check.why ?? '')]
         return (
           <Text>
             {'  '}
-            <Text dimColor>{(r < 3 ? PLACE[r]! : r < 99 ? `${r + 1}th` : '').padEnd(4)}</Text>
+            <Text dimColor>{(r < 99 ? `${r + 1}°` : '').padEnd(4)}</Text>
             <Text color={color}>{mark}</Text> {m.id.padEnd(50)} <Text color={color}>{text}</Text>
-            {check !== undefined && <Text dimColor> · {check.via} {clockAt(check.at, now, DAYS_ES)}{recentLine(check)}</Text>}
+            {check !== undefined && <Text dimColor> · {check.via === 'run' ? 'encargo' : 'probe'} {clockAt(check.at, now, DAYS_ES)}{recentLine(check)}</Text>}
           </Text>
         )
       })
