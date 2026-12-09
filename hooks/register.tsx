@@ -248,7 +248,7 @@ const modelList = (all: OrchestraModel[], provider: OrchestraExternal, now = 0) 
   return `${listed}${shut.length > 0 ? `. Refused by this account, do not use: ${shut.map(m => `${m.id}${untilNote(m)}`).join(', ')}` : ''}${never.length > 0 ? `. The person ruled out, never pick: ${never.map(m => m.id).join(', ')}` : ''}`
 }
 
-const routing = (all: OrchestraModel[], usage: string[], now: number) => `# Orchestra
+const routing = (all: OrchestraModel[], usage: string[], now: number, order: string[] = OPENCODE_RANK) => `# Orchestra
 The person installed the orchestra mod and wants work split across models by role and difficulty, to save tokens and limits. When a request has two or more independent parts, act as the orchestrator: plan the parts, give each one disjoint files, and launch the agents in one message, in the background, then integrate and verify their work. Do a small single-step task yourself.
 
 How to pick: the kind of work picks the provider, its difficulty picks the tier, and inside the tier take the cheapest model that is good enough. The tiers list only models this machine's accounts accept.
@@ -273,7 +273,7 @@ ${ROLES.map(r => `- orchestra:${r.name} (default ${r.model}, effort ${r.effort})
 External CLI agents (mcp__orchestra__delegate): they run in the background, show in the orchestra pane, claim the files you give them, read the live board in .orchestra/BOARD.md, and leave a report in .orchestra/reports/ that comes back to you as a message. Set reportTo to whoever acts on the report and review to a different provider than the author. Models on this machine:
 - codex: ${modelList(all, 'codex', now)}. Only the newest generation of each line is listed: never ask for an older one. Effort medium or high by default, ultra only for the hardest work; fast: true doubles speed at higher usage.
 - agy: ${modelList(all, 'agy', now)}. Gemini 4 Argon for hard work, Gemini 4 Hydrogen (high by default) for the rest, never Gemini 3.8 Flash, Claude Opus/Sonnet here before a Claude Code subagent, GPT-OSS for cheap drafts; the id carries its effort.
-- opencode (pass the full id): ${modelList(all, 'opencode', now)}. Preferred order, from the person's tests: primary nvidia/nvidia/nemotron-3-ultra-550b-a55b, secondary google/gemini-3.5-flash-lite, tertiary nvidia/poolside/laguna-xs-2.1; for harder parts where time is fine, nvidia/stepfun-ai/step-5-preview or nvidia/mistralai/mistral-large-4-1t-a52b (slow). A task with no model gets the first of these that answered its last check. flint is slow.
+- opencode (pass the full id): ${modelList(all, 'opencode', now)}. Preferred order now (the person's ranking from their tests, adjusted by the last 7 days of runs and probes): ${order.slice(0, 5).join(', ')}; the first is the default when you name none. step-5 and mistral-large are correct but slow: for harder parts where time is fine. flint is slow.
 - copilot: always auto (Copilot picks the model from what the plan allows); do not pass model or effort.
 - kimi: ${modelList(all, 'kimi', now)}.
 - A model the account refuses (plan, credits, sign-in) is marked and left out for a while, and the agent retries once on another model of that CLI by itself. delegate action "probe" (with or without provider) re-checks which models answer, at the cost of one tiny prompt each.
@@ -332,11 +332,16 @@ const LIMIT_NAMES: Record<string, string> = {
   month: 'Month',
 }
 
+// Pane-only Spanish names; the English ones above reach the model.
+const LIMIT_NAMES_ES: Record<string, string> = { ...LIMIT_NAMES, seven_day: 'Sem', spend_limit: 'Gasto', month: 'Mes' }
+const DAYS_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const DAYS_ES = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb']
+
 /** Local "HH:MM", with the weekday when it is not today. */
-const clockAt = (ms: number, now: number) => {
+const clockAt = (ms: number, now: number, days = DAYS_EN) => {
   const at = new Date(ms)
   const hm = `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`
-  return at.toDateString() === new Date(now).toDateString() ? hm : `${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][at.getDay()]} ${hm}`
+  return at.toDateString() === new Date(now).toDateString() ? hm : `${days[at.getDay()]} ${hm}`
 }
 
 const PROVIDER_NAMES: Record<OrchestraProvider, string> = {
@@ -364,7 +369,7 @@ const resetLabel = (resetsAt: string | undefined, now: number) => {
   if (resetsAt === undefined) return ''
   const at = new Date(resetsAt).getTime()
   if (Number.isNaN(at)) return ''
-  return ` · resets ${clockAt(at, now)} (in ${until(at - now)})`
+  return ` · se reinicia ${clockAt(at, now, DAYS_ES)} (en ${until(at - now)})`
 }
 
 const describe = (tool: string, input: Record<string, unknown>) => {
@@ -810,17 +815,43 @@ const changeBlocks = ($: EngineInterface, change: (blocks: Blocks) => Blocks) =>
 }
 
 /** Each model's last check: a probe's "OK" or a real run's first output, with the seconds it took. Kept across sessions. */
-type Health = Record<string, { ok: boolean; s?: number; at: number; via: 'probe' | 'run'; why?: string }>
+type Check = { ok: boolean; s?: number; at: number }
+// hist: the last 10 checks, the history the order learns from.
+type Health = Record<string, Check & { via: 'probe' | 'run'; why?: string; hist?: Check[] }>
 const readHealth = async ($: EngineInterface) => ((await $.store.get('health')) as Health | undefined) ?? {}
 let healthQueue: Promise<unknown> = Promise.resolve()
-const noteHealth = ($: EngineInterface, key: string, entry: Health[string]) => {
-  const done = healthQueue.then(async () => $.store.set('health', { ...(await readHealth($)), [key]: entry }))
+const noteHealth = ($: EngineInterface, key: string, entry: Omit<Health[string], 'hist'>) => {
+  const done = healthQueue.then(async () => {
+    const all = await readHealth($)
+    const hist = [...(all[key]?.hist ?? []), { ok: entry.ok, s: entry.s, at: entry.at }].slice(-10)
+    await $.store.set('health', { ...all, [key]: { ...entry, hist } })
+  })
   healthQueue = done.catch(() => {})
   return done
 }
 // A failed check keeps a model from being the default for 6 hours; a later answer clears it.
 const HEALTH_FAIL_MS = 21_600_000
 const healthy = (h: Health, key: string, now: number) => !(h[key] && !h[key]!.ok && now - h[key]!.at < HEALTH_FAIL_MS)
+
+/**
+ * Lower is better. Starts at the model's place in OPENCODE_RANK (outsiders behind the list) and moves with the last
+ * 7 days: each failure share pushes it down, an outsider that answered its last 3+ checks every time moves in among
+ * the ranked, and a slow first output costs a little.
+ */
+const HIST_MS = 7 * 86_400_000
+const opencodeScore = (id: string, h: Health, now: number) => {
+  const rank = OPENCODE_RANK.indexOf(id)
+  const recent = (h[`opencode:${id}`]?.hist ?? []).filter(x => now - x.at < HIST_MS)
+  const rate = recent.length === 0 ? 1 : recent.filter(x => x.ok).length / recent.length
+  const times = recent.filter(x => x.ok && x.s !== undefined).map(x => x.s!).sort((a, b) => a - b)
+  let score = rank < 0 ? OPENCODE_RANK.length + 2 : rank
+  if (recent.length >= 2) score += (1 - rate) * 6
+  if (rank < 0 && recent.length >= 3 && rate === 1) score -= 4
+  if (times.length > 0) score += times[Math.floor(times.length / 2)]! / 60
+  return score
+}
+const opencodeOrder = <M extends { id: string }>(models: M[], h: Health, now: number) =>
+  models.map(m => ({ m, score: opencodeScore(m.id, h, now) })).sort((a, b) => a.score - b.score).map(x => x.m)
 
 /** The catalog with its blocks checked again now, so a lapsed one frees its model within the session. */
 const liveCatalog = async ($: EngineInterface) => applyBlocks(await read($, catalog), await readBlocks($), await $.clock.now())
@@ -1648,6 +1679,8 @@ const runExternal = async ($: EngineInterface, id: string, input: DelegateInput,
     ? input.model ? ('model' as const) : undefined
     : exitFailed && error !== 'stopped' ? await blockRefused($, provider, input.model ?? 'default', `${error}\n${stderr}`).catch(() => undefined) : undefined
   // A refused model gets one retry on another model of the same CLI and tier before anyone hears of it.
+  // OpenCode retries follow the order as it stands now, history included.
+  if (provider === 'opencode') FALLBACK_FIRST.opencode = opencodeOrder((await liveCatalog($)).filter(m => m.provider === 'opencode'), await readHealth($), endedAt).map(m => m.id)
   const next = refused === 'model' && !input.retried ? fallbackFor(await liveCatalog($), provider, input.model ?? '') : undefined
   if (next !== undefined) {
     const { effort: _, ...rest } = input
@@ -1772,9 +1805,7 @@ const startExternal = async ($: EngineInterface, input: DelegateInput) => {
   } else if (provider === 'opencode' && !input.model) {
     const health = await readHealth($)
     const now = await $.clock.now()
-    const pick = [...OPENCODE_RANK.map(id => known.find(m => m.id === id)), known.find(m => /deepseek.*free/.test(m.id))].find(
-      m => m !== undefined && m.blocked === undefined && healthy(health, `opencode:${m.id}`, now),
-    )
+    const pick = opencodeOrder(known, health, now).find(m => m.blocked === undefined && healthy(health, `opencode:${m.id}`, now))
     if (pick) input = { ...input, model: pick.id }
   }
   if (known.length === 0) return { result: `Error: ${provider} is not installed or reported no models on this machine.` }
@@ -1960,7 +1991,10 @@ export const register: Register = on => {
     const { sections } = await next(e)
     const now = await $.clock.now()
     const shared = hubLines(await hubReadQuotas($).catch(() => ({})))
-    const text = routing(await liveCatalog($), [...usageLines(await read($, limits), await read($, quotas), await premiumUsed($), now), ...shared], now)
+    const cat = await liveCatalog($)
+    const health = await readHealth($).catch((): Health => ({}))
+    const order = opencodeOrder(cat.filter(m => m.provider === 'opencode' && m.blocked === undefined && healthy(health, `opencode:${m.id}`, now)), health, now).map(m => m.id)
+    const text = routing(cat, [...usageLines(await read($, limits), await read($, quotas), await premiumUsed($), now), ...shared], now, order)
     const lean = (await isLean($)) ? [{ id: 'orchestra:lean', text: LEAN_ORCHESTRATOR, scope: 'session' as const }] : []
     const saver = (await saverOn($, await read($, limits), now)) ? [{ id: 'orchestra:saver', text: SAVER, scope: 'session' as const }] : []
     const hopped = hop >= 1 ? [{ id: 'orchestra:hop', text: HOPPED(hop), scope: 'session' as const }] : []
@@ -2207,6 +2241,7 @@ export const register: Register = on => {
     const pct = (used: number, total: number) => `${Math.round((used / Math.max(1, total)) * 100)}%`
     const PROVIDER_COLOR: Record<OrchestraProvider, string> = { claude: 'magenta', codex: 'blue', agy: 'yellow', opencode: 'green', copilot: 'white', kimi: 'red' }
     const ROLE_ICON: Record<OrchestraTouch['role'], string> = { edits: '✎', audits: '◉', reads: '◎', plans: '◇' }
+    const ROLE_ES: Record<OrchestraTouch['role'], string> = { edits: 'edita', audits: 'audita', reads: 'lee', plans: 'planifica' }
 
     const card = (title: string, hint: string | undefined, ...body: RenderChildren[]) => (
       <Box flexDirection="column" borderStyle="round" borderDimColor paddingX={1} marginBottom={1}>
@@ -2237,7 +2272,7 @@ export const register: Register = on => {
       const color = used >= 90 ? 'red' : used >= 70 ? 'yellow' : 'green'
       return (
         <Text>
-          {(LIMIT_NAMES[l.kind] ?? l.kind).padEnd(5)} <Text color={color}>{bar(used, 100)}</Text> {Math.round(used)}% used · {Math.round(100 - used)}% left
+          {(LIMIT_NAMES_ES[l.kind] ?? l.kind).padEnd(5)} <Text color={color}>{bar(used, 100)}</Text> {Math.round(used)}% usado · {Math.round(100 - used)}% libre
           <Text dimColor>{resetLabel(l.resetsAt, now)}</Text>
         </Text>
       )
@@ -2247,14 +2282,14 @@ export const register: Register = on => {
     const cat = await liveCatalog($).catch(() => [] as OrchestraModel[])
     const blocks = await readBlocks($).catch((): Blocks => ({}))
     const usageBy = await read($, quotas)
-    const KIND_LABEL: Record<BlockKind, string> = { limit: 'limited', credits: 'out of credits', refused: 'refused' }
+    const KIND_LABEL: Record<BlockKind, string> = { limit: 'limitado', credits: 'sin créditos', refused: 'rechazado' }
     const KIND_COLOR: Record<BlockKind, string> = { limit: 'yellow', credits: 'red', refused: 'red' }
     const NO_USAGE: Record<OrchestraExternal, string> = {
-      codex: 'no reading yet: codex /status runs in a hidden terminal',
-      agy: 'no reading yet: agy /usage runs in a hidden terminal',
-      opencode: 'free models: no quota, shows its last refusal',
-      copilot: `${premium} premium request${premium === 1 ? '' : 's'} this month · counted by the mod (gh api gave no reading)`,
-      kimi: 'no reading yet: kimi /usage runs in a hidden terminal',
+      codex: 'sin lectura aún: codex /status corre en una terminal oculta',
+      agy: 'sin lectura aún: agy /usage corre en una terminal oculta',
+      opencode: 'modelos gratis: sin cuota, muestra su último rechazo',
+      copilot: `${premium} solicitud${premium === 1 ? '' : 'es'} premium este mes · contadas por el mod (gh api no dio lectura)`,
+      kimi: 'sin lectura aún: kimi /usage corre en una terminal oculta',
     }
     const liveBlock = (key: string) => {
       const b = blocks[key]
@@ -2263,7 +2298,7 @@ export const register: Register = on => {
     const blockLine = (name: string, b: Block) => {
       const kind = b.kind ?? kindOf(b.reason)
       // A limit lifts at its reset; a plan or credits block lifts when a probe sees the model answer, or at its default end.
-      const lifts = kind === 'limit' || b.until - now < 86_400_000 ? `until ${clockAt(b.until, now)} (in ${until(b.until - now)})` : `until a probe answers, or ${clockAt(b.until, now)}`
+      const lifts = kind === 'limit' || b.until - now < 86_400_000 ? `hasta ${clockAt(b.until, now, DAYS_ES)} (en ${until(b.until - now)})` : `hasta que una prueba responda, o ${clockAt(b.until, now, DAYS_ES)}`
       return (
         <Text>
           {'  '}
@@ -2273,7 +2308,7 @@ export const register: Register = on => {
           <Text dimColor>
             {' '}
             · {lifts}
-            {b.at !== undefined ? ` · seen ${clockAt(b.at, now)}` : ''} · {oneLine(b.reason, 70)}
+            {b.at !== undefined ? ` · visto ${clockAt(b.at, now, DAYS_ES)}` : ''} · {oneLine(b.reason, 70)}
           </Text>
         </Text>
       )
@@ -2281,33 +2316,36 @@ export const register: Register = on => {
     // OpenCode's models, the person's order first, each with its last check (probe or real run).
     const health = await readHealth($).catch((): Health => ({}))
     const modelHealthRows = (models: OrchestraModel[]) => {
-      const rankOf = (id: string) => (OPENCODE_RANK.includes(id) ? OPENCODE_RANK.indexOf(id) : 99)
-      const score = (m: OrchestraModel) => {
+      // Usable models in the order a task would take them, then the blocked and failing ones.
+      const usable = (m: OrchestraModel) => m.blocked === undefined && healthy(health, `opencode:${m.id}`, now)
+      const ordered = opencodeOrder(models, health, now)
+      const sorted = [...ordered.filter(usable), ...ordered.filter(m => !usable(m))]
+      const PLACE = ['1°', '2°', '3°']
+      return sorted.map((m, i) => {
         const h = health[`opencode:${m.id}`]
-        return m.blocked !== undefined || h?.ok === false ? 2 : h === undefined ? 1 : 0
-      }
-      const sorted = [...models].sort((a, b) => rankOf(a.id) - rankOf(b.id) || score(a) - score(b) || (health[`opencode:${a.id}`]?.s ?? 0) - (health[`opencode:${b.id}`]?.s ?? 0))
-      const PLACE = ['1st', '2nd', '3rd']
-      return sorted.map(m => {
-        const h = health[`opencode:${m.id}`]
-        const r = rankOf(m.id)
+        const r = usable(m) ? i : 99
         const [mark, color, text] =
           m.blocked !== undefined
-            ? ['✗', 'red', `blocked · ${oneLine(m.blocked, 40)}`]
+            ? ['✗', 'red', `bloqueado · ${oneLine(m.blocked, 40)}`]
             : h === undefined
-              ? ['·', 'gray', 'not checked yet']
+              ? ['·', 'gray', 'sin revisar aún']
               : h.ok
                 ? ['✓', 'green', `${h.s ?? '?'} s`]
-                : ['✗', 'red', oneLine(h.why ?? 'no answer', 40)]
+                : ['✗', 'red', oneLine(h.why ?? 'sin respuesta', 40)]
         return (
           <Text>
             {'  '}
             <Text dimColor>{(r < 3 ? PLACE[r]! : r < 99 ? `${r + 1}th` : '').padEnd(4)}</Text>
             <Text color={color}>{mark}</Text> {m.id.padEnd(50)} <Text color={color}>{text}</Text>
-            {h !== undefined && <Text dimColor> · {h.via} {clockAt(h.at, now)}</Text>}
+            {h !== undefined && <Text dimColor> · {h.via} {clockAt(h.at, now, DAYS_ES)}{recentLine(h)}</Text>}
           </Text>
         )
       })
+    }
+    // The last 7 days the order learns from, e.g. " · 4/5 ok in 7 days".
+    const recentLine = (h: Health[string]) => {
+      const recent = (h.hist ?? []).filter(x => now - x.at < HIST_MS)
+      return recent.length > 1 ? ` · ${recent.filter(x => x.ok).length}/${recent.length} ok en 7 días` : ''
     }
     const quotaBlock = (p: OrchestraExternal) => {
       const models = cat.filter(m => m.provider === p)
@@ -2320,7 +2358,7 @@ export const register: Register = on => {
       if (models.length === 0 && q === undefined && wide === undefined) return null
       const open = models.filter(m => m.blocked === undefined).length
       const wideKind = wide ? (wide.kind ?? kindOf(wide.reason)) : undefined
-      const state = wideKind ? KIND_LABEL[wideKind] : models.length > 0 && open === 0 ? 'all models blocked' : modelBlocks.length > 0 ? `${open}/${models.length} models available` : 'available'
+      const state = wideKind ? KIND_LABEL[wideKind] : models.length > 0 && open === 0 ? 'todos los modelos bloqueados' : modelBlocks.length > 0 ? `${open}/${models.length} modelos disponibles` : 'disponible'
       const color = wideKind ? KIND_COLOR[wideKind] : models.length > 0 && open === 0 ? 'red' : modelBlocks.length > 0 ? 'yellow' : 'green'
       return (
         <Box flexDirection="column">
@@ -2350,12 +2388,12 @@ export const register: Register = on => {
           ))}
           {q?.note !== undefined && <Text dimColor>{'  '}{q.note}</Text>}
           {p === 'opencode' && modelHealthRows(models)}
-          {wide !== undefined && blockLine('whole CLI', wide)}
+          {wide !== undefined && blockLine('CLI completa', wide)}
           {p !== 'opencode' && modelBlocks.slice(0, 6).map(([id, b]) => blockLine(id, b))}
-          {p !== 'opencode' && modelBlocks.length > 6 && <Text dimColor>{'  '}…and {modelBlocks.length - 6} more blocked</Text>}
+          {p !== 'opencode' && modelBlocks.length > 6 && <Text dimColor>{'  '}…y {modelBlocks.length - 6} más bloqueados</Text>}
           <Text dimColor>
             {'  '}
-            {q ? `read ${clockAt(q.at, now)} from ${q.source}` : NO_USAGE[p]}
+            {q ? `leído ${clockAt(q.at, now, DAYS_ES)} desde ${q.source}` : NO_USAGE[p]}
           </Text>
         </Box>
       )
@@ -2396,28 +2434,28 @@ export const register: Register = on => {
           </Text>
           <Text dimColor>
             {'  '}
-            {short(a.model)} · effort {a.effort} · ctx {bar(a.tokens, a.window)} {kTokens(a.tokens)}/{kTokens(a.window)} {pct(a.tokens, a.window)}
+            {short(a.model)} · esfuerzo {a.effort} · ctx {bar(a.tokens, a.window)} {kTokens(a.tokens)}/{kTokens(a.window)} {pct(a.tokens, a.window)}
           </Text>
           <Text dimColor>
-            {'  '}task from {a.from}: {oneLine(a.task, 110)}
+            {'  '}encargo de {a.from}:{oneLine(a.task, 110)}
           </Text>
           <Text dimColor>
-            {'  '}now: {a.doing}
+            {'  '}ahora: {a.doing}
           </Text>
           {a.isRunning && editing.length > 0 && (
             <Text color="cyan">
-              {'  '}✎ edits {editing.join(', ')}
+              {'  '}✎ edita {editing.join(', ')}
             </Text>
           )}
           {a.isRunning && reading.length > 0 && (
             <Text dimColor>
               {'  '}
-              {ROLE_ICON[role]} {role} {reading.slice(-4).join(', ')}
+              {ROLE_ICON[role]} {ROLE_ES[role]} {reading.slice(-4).join(', ')}
             </Text>
           )}
           {a.report !== undefined && (
             <Text dimColor>
-              {'  '}▤ report: {a.report}
+              {'  '}▤ informe: {a.report}
             </Text>
           )}
           {peers(a.label).length > 0 && (
@@ -2433,7 +2471,7 @@ export const register: Register = on => {
       if (mine.length === 0) return null
       const live = mine.filter(a => a.isRunning)
       const shown = [...live, ...mine.filter(a => !a.isRunning).slice(-5)]
-      const summary = `· ${live.length} running · ${mine.length - live.length} done${live.length > 0 ? ` · ${live.map(a => a.label).join(', ')}` : ''}`
+      const summary = `· ${live.length} en curso · ${mine.length - live.length} listos${live.length > 0 ? ` · ${live.map(a => a.label).join(', ')}` : ''}`
       return (
         <Box flexDirection="column">
           {fold(provider, String(index + 1), <Text color={PROVIDER_COLOR[provider]}>{PROVIDER_NAMES[provider]}</Text>, oneLine(summary, 90))}
@@ -2487,44 +2525,44 @@ export const register: Register = on => {
     const recipients = [...new Set([...running.map(a => a.label), ...everyone.map(a => a.group), 'orchestrator'])]
     const to = recipients.includes(view.to) ? view.to : (picked?.label ?? 'orchestrator')
     const recipientLabel = (r: string) => {
-      if (r === 'orchestrator') return 'orchestrator · this chat'
+      if (r === 'orchestrator') return 'orchestrator · este chat'
       const a = running.find(x => x.label === r)
-      if (a) return `${r} · ${PROVIDER_NAMES[a.provider]} · running`
+      if (a) return `${r} · ${PROVIDER_NAMES[a.provider]} · en curso`
       const members = everyone.filter(x => x.group === r)
-      return `▣ ${r} · group of ${members.length} (${members.filter(x => x.isRunning).length} running)`
+      return `▣ ${r} · grupo de ${members.length} (${members.filter(x => x.isRunning).length} en curso)`
     }
     const sentByYou = allNotes.filter(n => n.from === 'you').slice(-3)
 
     return (
       <Box flexDirection="column">
         {card(
-          '◔ Usage',
-          'live · a used-up model waits for its reset',
+          '◔ Uso',
+          'en vivo · un modelo agotado espera su reinicio',
           <Text>
             <Text bold color={PROVIDER_COLOR.claude}>
               Claude
             </Text>
-            <Text dimColor> this chat's plan</Text>
+            <Text dimColor> plan de este chat</Text>
           </Text>,
-          plan.length === 0 ? <Text dimColor>{'  '}No reading yet (shows after the first reply on a subscription).</Text> : plan.map(l => <Box paddingLeft={2}>{limitRow(l)}</Box>),
+          plan.length === 0 ? <Text dimColor>{'  '}Sin lectura aún (aparece tras la primera respuesta con suscripción).</Text> : plan.map(l => <Box paddingLeft={2}>{limitRow(l)}</Box>),
           top === null ? (
-            <Text dimColor>{'  '}Chat  no request yet</Text>
+            <Text dimColor>{'  '}Chat  sin solicitudes aún</Text>
           ) : (
             <Text>
               {'  '}Chat {'  '}
               <Text color={top.tokens / Math.max(1, top.window) >= 0.8 ? 'yellow' : 'cyan'}>{bar(top.tokens, top.window)}</Text> {kTokens(top.tokens)}/
-              {kTokens(top.window)} ({pct(top.tokens, top.window)}){top.model !== '' && <Text dimColor> · {short(top.model)} · effort {top.effort}</Text>}
+              {kTokens(top.window)} ({pct(top.tokens, top.window)}){top.model !== '' && <Text dimColor> · {short(top.model)} · esfuerzo {top.effort}</Text>}
             </Text>
           ),
           EXTERNAL.map(quotaBlock),
         )}
         {card(
           'Orchestra',
-          `${lean ? 'lean · ' : ''}${running.length} running${PROVIDER_ORDER.map(p => {
+          `${lean ? 'austero · ' : ''}${running.length} en curso${PROVIDER_ORDER.map(p => {
             const count = running.filter(a => (a.provider ?? 'claude') === p).length
             return count > 0 ? ` · ${PROVIDER_NAMES[p]} ${count}` : ''
           }).join('')}`,
-          everyone.length === 0 && <Text dimColor>No agents yet.</Text>,
+          everyone.length === 0 && <Text dimColor>Aún no hay agentes.</Text>,
           groupNames.map(name => {
             const members = everyone.filter(a => (a.group ?? GENERAL) === name)
             return (
@@ -2535,7 +2573,7 @@ export const register: Register = on => {
                   </Text>
                   <Text dimColor>
                     {' '}
-                    · {members.filter(a => a.isRunning).length}/{members.length} running
+                    · {members.filter(a => a.isRunning).length}/{members.length} en curso
                   </Text>
                 </Text>
                 {goalOf(name, goals, members) !== undefined && <Text dimColor>{'  '}{oneLine(goalOf(name, goals, members)!, 110)}</Text>}
@@ -2545,54 +2583,54 @@ export const register: Register = on => {
           PROVIDER_ORDER.map(providerBlock),
         )}
         {card(
-          '▤ Files',
-          liveFiles.length === 0 ? 'nobody on a file' : `${liveFiles.length} in use`,
+          '▤ Archivos',
+          liveFiles.length === 0 ? 'nadie en un archivo' : `${liveFiles.length} en uso`,
           liveFiles.map(([path, by]) => (
             <Box flexDirection="column">
               <Text>
                 <Text bold>{fileName(path)}</Text>
-                {by.length > 1 && <Text color="yellow"> · {by.length} agents</Text>}
+                {by.length > 1 && <Text color="yellow"> · {by.length} agentes</Text>}
               </Text>
               {by.map(([id, t]) => (
                 <Text color={t.role === 'edits' ? 'cyan' : undefined} dimColor={t.role !== 'edits'}>
                   {'  '}
-                  {ROLE_ICON[t.role]} {tag(agentsById[id]?.label ?? id)} {t.role}
-                  {t.symbols.length > 0 ? ` · ${t.symbols.map(x => (x === 'whole file' ? x : `${x}()`)).join(', ')}` : ''}
+                  {ROLE_ICON[t.role]} {tag(agentsById[id]?.label ?? id)} {ROLE_ES[t.role]}
+                  {t.symbols.length > 0 ? ` · ${t.symbols.map(x => (x === 'whole file' ? 'archivo completo' : `${x}()`)).join(', ')}` : ''}
                 </Text>
               ))}
             </Box>
           )),
         )}
         {card(
-          '⇄ Working together',
-          waits.length > 0 ? `${waits.length} waiting` : undefined,
-          links.length === 0 && <Text dimColor>No messages between agents yet.</Text>,
+          '⇄ Trabajo en equipo',
+          waits.length > 0 ? `${waits.length} en espera` : undefined,
+          links.length === 0 && <Text dimColor>Aún no hay mensajes entre agentes.</Text>,
           links.map(l => (
             <Text>
               <Text bold>{tag(l.a)}</Text>
               <Text color="cyan"> ⇄ </Text>
               <Text bold>{tag(l.b)}</Text>
               <Text dimColor>
-                {' '}· {l.count} msg{l.count === 1 ? '' : 's'} · last {l.last.from}: {oneLine(l.last.text, 60)}
+                {' '}· {l.count} msj · último {l.last.from}:{oneLine(l.last.text, 60)}
               </Text>
             </Text>
           )),
           waits.map(w => (
             <Text color="yellow">
-              ⏸ {w.from} waits on {w.to}: {w.text}
+              ⏸ {w.from} espera a {w.to}: {w.text}
             </Text>
           )),
-          feed.length > 0 && fold('activity', 'a', 'Activity', `· last ${Math.min(14, feed.length)}`),
+          feed.length > 0 && fold('activity', 'a', 'Actividad', `· últimos ${Math.min(14, feed.length)}`),
           isOpen('activity') && feed.slice(-14).map(eventRow),
         )}
         {card(
-          '● Agent',
-          picked === undefined ? undefined : picked.isRunning ? 'running' : 'finished',
-          everyone.length === 0 && <Text dimColor>No agents yet.</Text>,
+          '● Agente',
+          picked === undefined ? undefined : picked.isRunning ? 'en curso' : 'terminado',
+          everyone.length === 0 && <Text dimColor>Aún no hay agentes.</Text>,
           Select !== undefined && everyone.length > 0 && (
             <Select
               key="team-agent"
-              label="Show"
+              label="Ver"
               value={picked?.id ?? ''}
               options={[...everyone].reverse().map(a => ({ value: a.id, label: `${a.isRunning ? '● ' : '○ '}${a.group} / ${a.label} · ${PROVIDER_NAMES[a.provider]}` }))}
               onSelect={value => void setView({ selected: value })}
@@ -2602,20 +2640,20 @@ export const register: Register = on => {
             <Box flexDirection="column" marginTop={1}>
               {agentRow(picked)}
               <Text> </Text>
-              {thread.length === 0 ? <Text dimColor>No messages to or from it.</Text> : thread.map(noteRow)}
+              {thread.length === 0 ? <Text dimColor>Sin mensajes hacia o desde él.</Text> : thread.map(noteRow)}
               <Box flexDirection="row" gap={1} marginTop={1}>
-                <Button key="team-status" label="Status (Haiku)" onPress={() => void haikuStatus($, picked).catch(() => {})} />
+                <Button key="team-status" label="Estado (Haiku)" onPress={() => void haikuStatus($, picked).catch(() => {})} />
                 {picked.isRunning && picked.provider === 'claude' && (
                   <Button
                     key="team-ask"
-                    label="Ask the agent"
+                    label="Preguntar al agente"
                     onPress={() => void postNote($, { from: 'you', to: picked.label, text: 'Post a one-line status on the board: done, doing, blocked on.' })}
                   />
                 )}
                 {picked.isRunning && picked.provider !== 'claude' && (
                   <Button
                     key="team-stop"
-                    label="Stop"
+                    label="Detener"
                     onPress={() => {
                       stopRequested.add(picked.id)
                       void patchAgent($, picked.id, { doing: 'stopping' })
@@ -2627,12 +2665,12 @@ export const register: Register = on => {
           ),
         )}
         {card(
-          '✉ Message the team',
-          '✓ delivered now · ◌ waits on the board',
+          '✉ Mensaje al equipo',
+          '✓ entregado ahora · ◌ espera en el tablero',
           Select !== undefined && (
             <Select
               key="team-to"
-              label="To"
+              label="Para"
               value={to}
               options={recipients.map(r => ({ value: r, label: recipientLabel(r) }))}
               onSelect={value => void setView({ to: value })}
@@ -2643,15 +2681,15 @@ export const register: Register = on => {
               <Input
                 key="team-message"
                 rows={2}
-                placeholder={`Message for ${to}…`}
-                submitLabel="Send"
+                placeholder={`Mensaje para ${to}…`}
+                submitLabel="Enviar"
                 onSubmit={text => {
                   if (text.trim()) void postNote($, { from: 'you', to, text: text.trim() })
                 }}
               />
             </Box>
           ),
-          Input === undefined && <Text dimColor>Open this pane on the computer to send messages.</Text>,
+          Input === undefined && <Text dimColor>Abre este panel en el computador para enviar mensajes.</Text>,
           sentByYou.length > 0 && (
             <Box marginTop={1} flexDirection="column">
               {sentByYou.map(n => (
@@ -2661,7 +2699,7 @@ export const register: Register = on => {
                   </Text>{' '}
                   <Text bold>{n.to}</Text>
                   <Text dimColor>
-                    : {oneLine(n.text, 70)} · {n.delivered ? `delivered to ${n.delivered}` : 'on the board'}
+                    : {oneLine(n.text, 70)} · {n.delivered ? `entregado a ${n.delivered}` : 'en el tablero'}
                   </Text>
                 </Text>
               ))}
@@ -2669,19 +2707,19 @@ export const register: Register = on => {
           ),
         )}
         {card(
-          '⚡ Haiku relay',
+          '⚡ Relevo Haiku',
           undefined,
           <Box flexDirection="row" justifyContent="space-between" alignItems="center">
             <Text>
               <Text bold color={relayNow.isOn ? 'green' : undefined} dimColor={!relayNow.isOn}>
-                {relayNow.isOn ? 'ON' : 'OFF'}
+                {relayNow.isOn ? 'ACTIVO' : 'INACTIVO'}
               </Text>
               <Text dimColor>
                 {' '}
-                · {relayNow.count} condensed · ~{Math.round(relayNow.saved / 4)} tokens saved
+                · {relayNow.count} resumidos · ~{Math.round(relayNow.saved / 4)} tokens ahorrados
               </Text>
             </Text>
-            <Button key="team-relay" label={relayNow.isOn ? 'Turn off' : 'Turn on'} onPress={() => void update($, relayState, r => ({ ...r, isOn: !r.isOn }))} />
+            <Button key="team-relay" label={relayNow.isOn ? 'Desactivar' : 'Activar'} onPress={() => void update($, relayState, r => ({ ...r, isOn: !r.isOn }))} />
           </Box>,
         )}
       </Box>
