@@ -180,7 +180,7 @@ type Tier = 'complex' | 'medium' | 'small'
 
 // What each kind of work is for, as the person split it.
 // Measured 8 Dec 2026: Nemotron 3 Ultra answered in 9 s and passed the RUT task; DeepSeek free hung.
-const DEEPSEEK_HINT = 'Nemotron 3 Ultra (nvidia/nvidia/nemotron-3-ultra-…, the default when you name none; then the OpenRouter :free one, then the free DeepSeek)'
+const DEEPSEEK_HINT = 'the preferred order below (primary Nemotron 3 Ultra on NVIDIA, the default when you name none)'
 
 const ROLE_OF: Record<OrchestraProvider, string> = {
   claude: 'complex work: architecture, hard logic, cross-cutting changes, final integration. It spends this chat\'s 5-hour and weekly limits, so keep it for what needs it',
@@ -195,8 +195,8 @@ const ROLE_OF: Record<OrchestraProvider, string> = {
 const TIER_MATCH: Record<Tier, RegExp> = {
   // Codex lists only its newest generation (newestPerLine), so the line name alone picks the tier.
   complex: /opus|fable|gpt-[\d.]+-(astra|sol)$|gemini-4|argon|(^|[/-])k3$/,
-  medium: /sonnet|gpt-[\d.]+-(sol|terra)$|gemini-4-hydrogen-(high|medium)$|deepseek|big-pickle|nemotron-3-ultra|mistral-large|step-5|glm|qwen3-coder|kimi-k2|kimi-for-coding$|k3-256k|^auto$/,
-  small: /haiku|gemini-4-hydrogen-low$|gpt-[\d.]+-luna$|deepseek|lightning|beam|mimo|minimax|flint|super-vl|nano|laguna|inkling/,
+  medium: /sonnet|gpt-[\d.]+-(sol|terra)$|gemini-4-hydrogen-(high|medium)$|deepseek|big-pickle|nemotron-3-ultra|mistral-large|step-5|glm|qwen3-coder|kimi-k2|flash-lite|kimi-for-coding$|k3-256k|^auto$/,
+  small: /haiku|gemini-4-hydrogen-low$|gpt-[\d.]+-luna$|deepseek|lightning|beam|mimo|minimax|flint|super-vl|nano|laguna|inkling|flash-lite/,
 }
 const TIER_NAMES: Record<Tier, string> = {
   complex: 'Complex (architecture, hard logic, big features, final review)',
@@ -212,10 +212,21 @@ const neverPick = (m: OrchestraModel) => NEVER_PICK[m.provider]?.test(m.id) ?? f
 // What a refused model of that CLI falls back to first, in order.
 const FALLBACK_FIRST: Partial<Record<OrchestraExternal, string[]>> = {
   agy: ['gemini-4-hydrogen-high', 'gemini-4-hydrogen-xhigh', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-low'],
-  opencode: ['nvidia/nvidia/nemotron-3-ultra-550b-a55b', 'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free'],
 }
-// An OpenCode task with no model: the first of these that is open.
-const OPENCODE_DEFAULT = [/^nvidia\/.*nemotron-3-ultra/, /^openrouter\/.*nemotron-3-ultra.*:free$/, /deepseek.*free/]
+/**
+ * OpenCode's models in the person's order, from the tests of 8 Dec 2026 (latency, then the RUT task):
+ * primary, secondary, tertiary, then the slower ones for harder work. A task with no model, and a hung or
+ * refused run's retry, take the first that is open (and, for the default, answered its last check).
+ */
+const OPENCODE_RANK = [
+  'nvidia/nvidia/nemotron-3-ultra-550b-a55b', // 9 s, RUT 35 s
+  'google/gemini-3.5-flash-lite', // 5 s, RUT 23 s
+  'nvidia/poolside/laguna-xs-2.1', // 8 s, RUT 46 s
+  'nvidia/stepfun-ai/step-5-preview', // 8 s, RUT 146 s
+  'nvidia/mistralai/mistral-large-4-1t-a52b', // 17 s, RUT 262 s
+  'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free', // 8 s, RUT 23 s; OpenRouter's daily cap
+]
+FALLBACK_FIRST.opencode = OPENCODE_RANK
 
 const tierLine = (all: OrchestraModel[], tier: Tier) => {
   const external = all.filter(m => m.blocked === undefined && !neverPick(m) && TIER_MATCH[tier].test(m.id)).map(m => `${m.provider}:${m.id}`)
@@ -262,7 +273,7 @@ ${ROLES.map(r => `- orchestra:${r.name} (default ${r.model}, effort ${r.effort})
 External CLI agents (mcp__orchestra__delegate): they run in the background, show in the orchestra pane, claim the files you give them, read the live board in .orchestra/BOARD.md, and leave a report in .orchestra/reports/ that comes back to you as a message. Set reportTo to whoever acts on the report and review to a different provider than the author. Models on this machine:
 - codex: ${modelList(all, 'codex', now)}. Only the newest generation of each line is listed: never ask for an older one. Effort medium or high by default, ultra only for the hardest work; fast: true doubles speed at higher usage.
 - agy: ${modelList(all, 'agy', now)}. Gemini 4 Argon for hard work, Gemini 4 Hydrogen (high by default) for the rest, never Gemini 3.8 Flash, Claude Opus/Sonnet here before a Claude Code subagent, GPT-OSS for cheap drafts; the id carries its effort.
-- opencode (pass the full id): ${modelList(all, 'opencode', now)}. Default and first pick: Nemotron 3 Ultra on NVIDIA, then on OpenRouter :free, then the DeepSeek free model. flint is slow.
+- opencode (pass the full id): ${modelList(all, 'opencode', now)}. Preferred order, from the person's tests: primary nvidia/nvidia/nemotron-3-ultra-550b-a55b, secondary google/gemini-3.5-flash-lite, tertiary nvidia/poolside/laguna-xs-2.1; for harder parts where time is fine, nvidia/stepfun-ai/step-5-preview or nvidia/mistralai/mistral-large-4-1t-a52b (slow). A task with no model gets the first of these that answered its last check. flint is slow.
 - copilot: always auto (Copilot picks the model from what the plan allows); do not pass model or effort.
 - kimi: ${modelList(all, 'kimi', now)}.
 - A model the account refuses (plan, credits, sign-in) is marked and left out for a while, and the agent retries once on another model of that CLI by itself. delegate action "probe" (with or without provider) re-checks which models answer, at the cost of one tiny prompt each.
@@ -797,6 +808,19 @@ const changeBlocks = ($: EngineInterface, change: (blocks: Blocks) => Blocks) =>
   blocksQueue = done.catch(() => {})
   return done
 }
+
+/** Each model's last check: a probe's "OK" or a real run's first output, with the seconds it took. Kept across sessions. */
+type Health = Record<string, { ok: boolean; s?: number; at: number; via: 'probe' | 'run'; why?: string }>
+const readHealth = async ($: EngineInterface) => ((await $.store.get('health')) as Health | undefined) ?? {}
+let healthQueue: Promise<unknown> = Promise.resolve()
+const noteHealth = ($: EngineInterface, key: string, entry: Health[string]) => {
+  const done = healthQueue.then(async () => $.store.set('health', { ...(await readHealth($)), [key]: entry }))
+  healthQueue = done.catch(() => {})
+  return done
+}
+// A failed check keeps a model from being the default for 6 hours; a later answer clears it.
+const HEALTH_FAIL_MS = 21_600_000
+const healthy = (h: Health, key: string, now: number) => !(h[key] && !h[key]!.ok && now - h[key]!.at < HEALTH_FAIL_MS)
 
 /** The catalog with its blocks checked again now, so a lapsed one frees its model within the session. */
 const liveCatalog = async ($: EngineInterface) => applyBlocks(await read($, catalog), await readBlocks($), await $.clock.now())
@@ -1610,6 +1634,12 @@ const runExternal = async ($: EngineInterface, id: string, input: DelegateInput,
     seconds: Math.round((endedAt - startedAt) / 1000),
     result: failed ? oneLine(why, 120) : 'ok',
   }).catch(() => {})
+  if (input.model && (firstOut !== undefined || hung)) {
+    const health = hung
+      ? { ok: false, at: endedAt, via: 'run' as const, why: 'no output after start (hung)' }
+      : { ok: true, s: Math.round((firstOut! - startedAt) / 100) / 10, at: endedAt, via: 'run' as const }
+    await noteHealth($, `${provider}:${input.model}`, health).catch(() => {})
+  }
   // A hung start rests the model and retries on another; a stop is the person's choice: it neither blocks the model nor retries.
   if (hung && input.model) {
     await changeBlocks($, b => ({ ...b, [`${provider}:${input.model}`]: { reason: 'no output after start (hung)', until: endedAt + STALL_REST_MS, kind: 'limit', at: endedAt } })).catch(() => {})
@@ -1702,18 +1732,23 @@ const probeModels = async ($: EngineInterface, only?: OrchestraExternal) => {
       targets.slice(i, i + 4).map(async m => {
         const ask: DelegateInput = { provider: m.provider, model: m.id, write: false, ...(m.efforts.includes('low') ? { effort: 'low' } : {}) }
         const argv = await cliArgv($, argvFor(ask, 'Reply with exactly: OK', `${DIR}/probe.txt`))
+        const t0 = await $.clock.now()
         const run =
           argv === null
             ? { exitCode: 1, stdout: '', stderr: `${m.provider} is not on PATH here as a program this host can run` }
             : await $.process.run(argv, { timeoutMs: 120_000 }).catch(err => ({ exitCode: 1, stdout: '', stderr: String(err) }))
         const error = run.stdout.split('\n').map(l => readStreamLine(m.provider, l).error).find(e => e !== undefined) ?? ''
         const name = `${m.provider}:${m.id}`
+        const t1 = await $.clock.now()
+        const secs = Math.round((t1 - t0) / 100) / 10
         if (run.exitCode === 0 && error === '') {
           await changeBlocks($, ({ [name]: _a, [m.provider]: _b, ...rest }) => rest)
-          lines.push(`ok      ${name}`)
+          await noteHealth($, name, { ok: true, s: secs, at: t1, via: 'probe' }).catch(() => {})
+          lines.push(`ok      ${name} (${secs} s)`)
           return
         }
         const said = `${error}\n${run.stderr}`.split('\n').filter(l => l.trim())
+        await noteHealth($, name, { ok: false, s: secs, at: t1, via: 'probe', why: oneLine(said.at(-1) ?? `exit ${run.exitCode}`, 90) }).catch(() => {})
         const refused = await blockRefused($, m.provider, m.id, said.join('\n'))
         lines.push(`${refused ? 'refused' : 'failed '} ${name}: ${oneLine(said.find(l => REFUSAL.test(l)) ?? said.at(-1) ?? `exit ${run.exitCode}`, 110)}`)
       }),
@@ -1730,12 +1765,16 @@ const startExternal = async ($: EngineInterface, input: DelegateInput) => {
   // A fresh Codex reading before every launch: the 15-minute one can miss a window filling up mid-batch.
   if (provider === 'codex' || provider === 'agy') await loadQuotas($).catch(() => {})
   const known = (await liveCatalog($)).filter(m => m.provider === provider)
-  // Copilot is always auto; an OpenCode task with no model goes to Nemotron 3 Ultra, else the free DeepSeek.
+  // Copilot is always auto; an OpenCode task with no model takes the first open, healthy model of OPENCODE_RANK, else the free DeepSeek.
   if (provider === 'copilot') {
     const { effort: _, ...rest } = input
     input = { ...rest, model: 'auto' }
   } else if (provider === 'opencode' && !input.model) {
-    const pick = OPENCODE_DEFAULT.map(re => known.find(m => m.blocked === undefined && re.test(m.id))).find(m => m !== undefined)
+    const health = await readHealth($)
+    const now = await $.clock.now()
+    const pick = [...OPENCODE_RANK.map(id => known.find(m => m.id === id)), known.find(m => /deepseek.*free/.test(m.id))].find(
+      m => m !== undefined && m.blocked === undefined && healthy(health, `opencode:${m.id}`, now),
+    )
     if (pick) input = { ...input, model: pick.id }
   }
   if (known.length === 0) return { result: `Error: ${provider} is not installed or reported no models on this machine.` }
@@ -2239,6 +2278,37 @@ export const register: Register = on => {
         </Text>
       )
     }
+    // OpenCode's models, the person's order first, each with its last check (probe or real run).
+    const health = await readHealth($).catch((): Health => ({}))
+    const modelHealthRows = (models: OrchestraModel[]) => {
+      const rankOf = (id: string) => (OPENCODE_RANK.includes(id) ? OPENCODE_RANK.indexOf(id) : 99)
+      const score = (m: OrchestraModel) => {
+        const h = health[`opencode:${m.id}`]
+        return m.blocked !== undefined || h?.ok === false ? 2 : h === undefined ? 1 : 0
+      }
+      const sorted = [...models].sort((a, b) => rankOf(a.id) - rankOf(b.id) || score(a) - score(b) || (health[`opencode:${a.id}`]?.s ?? 0) - (health[`opencode:${b.id}`]?.s ?? 0))
+      const PLACE = ['1st', '2nd', '3rd']
+      return sorted.map(m => {
+        const h = health[`opencode:${m.id}`]
+        const r = rankOf(m.id)
+        const [mark, color, text] =
+          m.blocked !== undefined
+            ? ['✗', 'red', `blocked · ${oneLine(m.blocked, 40)}`]
+            : h === undefined
+              ? ['·', 'gray', 'not checked yet']
+              : h.ok
+                ? ['✓', 'green', `${h.s ?? '?'} s`]
+                : ['✗', 'red', oneLine(h.why ?? 'no answer', 40)]
+        return (
+          <Text>
+            {'  '}
+            <Text dimColor>{(r < 3 ? PLACE[r]! : r < 99 ? `${r + 1}th` : '').padEnd(4)}</Text>
+            <Text color={color}>{mark}</Text> {m.id.padEnd(50)} <Text color={color}>{text}</Text>
+            {h !== undefined && <Text dimColor> · {h.via} {clockAt(h.at, now)}</Text>}
+          </Text>
+        )
+      })
+    }
     const quotaBlock = (p: OrchestraExternal) => {
       const models = cat.filter(m => m.provider === p)
       const q = usageBy[p]
@@ -2279,9 +2349,10 @@ export const register: Register = on => {
             </Box>
           ))}
           {q?.note !== undefined && <Text dimColor>{'  '}{q.note}</Text>}
+          {p === 'opencode' && modelHealthRows(models)}
           {wide !== undefined && blockLine('whole CLI', wide)}
-          {modelBlocks.slice(0, 6).map(([id, b]) => blockLine(id, b))}
-          {modelBlocks.length > 6 && <Text dimColor>{'  '}…and {modelBlocks.length - 6} more blocked</Text>}
+          {p !== 'opencode' && modelBlocks.slice(0, 6).map(([id, b]) => blockLine(id, b))}
+          {p !== 'opencode' && modelBlocks.length > 6 && <Text dimColor>{'  '}…and {modelBlocks.length - 6} more blocked</Text>}
           <Text dimColor>
             {'  '}
             {q ? `read ${clockAt(q.at, now)} from ${q.source}` : NO_USAGE[p]}
