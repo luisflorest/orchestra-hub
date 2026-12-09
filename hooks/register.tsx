@@ -2322,29 +2322,29 @@ export const register: Register = on => {
       const sorted = [...ordered.filter(usable), ...ordered.filter(m => !usable(m))]
       const PLACE = ['1°', '2°', '3°']
       return sorted.map((m, i) => {
-        const h = health[`opencode:${m.id}`]
+        const check = health[`opencode:${m.id}`]
         const r = usable(m) ? i : 99
         const [mark, color, text] =
           m.blocked !== undefined
             ? ['✗', 'red', `bloqueado · ${oneLine(m.blocked, 40)}`]
-            : h === undefined
+            : check === undefined
               ? ['·', 'gray', 'sin revisar aún']
-              : h.ok
-                ? ['✓', 'green', `${h.s ?? '?'} s`]
-                : ['✗', 'red', oneLine(h.why ?? 'sin respuesta', 40)]
+              : check.ok
+                ? ['✓', 'green', `${check.s ?? '?'} s`]
+                : ['✗', 'red', oneLine(check.why ?? 'sin respuesta', 40)]
         return (
           <Text>
             {'  '}
             <Text dimColor>{(r < 3 ? PLACE[r]! : r < 99 ? `${r + 1}th` : '').padEnd(4)}</Text>
             <Text color={color}>{mark}</Text> {m.id.padEnd(50)} <Text color={color}>{text}</Text>
-            {h !== undefined && <Text dimColor> · {h.via} {clockAt(h.at, now, DAYS_ES)}{recentLine(h)}</Text>}
+            {check !== undefined && <Text dimColor> · {check.via} {clockAt(check.at, now, DAYS_ES)}{recentLine(check)}</Text>}
           </Text>
         )
       })
     }
     // The last 7 days the order learns from, e.g. " · 4/5 ok in 7 days".
-    const recentLine = (h: Health[string]) => {
-      const recent = (h.hist ?? []).filter(x => now - x.at < HIST_MS)
+    const recentLine = (entry: Health[string]) => {
+      const recent = (entry.hist ?? []).filter(x => now - x.at < HIST_MS)
       return recent.length > 1 ? ` · ${recent.filter(x => x.ok).length}/${recent.length} ok en 7 días` : ''
     }
     const quotaBlock = (p: OrchestraExternal) => {
