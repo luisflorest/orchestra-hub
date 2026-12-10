@@ -85,6 +85,7 @@ const PROTOCOL = `Team rules (other agents edit this project at the same time):
 - Something outside your files that needs doing: post it with "to" naming the agent that owns those files, its group, or "orchestrator".
 - Read the board (action "read") before you start, and post one line when you finish a file others may depend on.
 - Need a second opinion or a big self-contained piece done by another model? mcp__orchestra__delegate runs it on Codex, Antigravity (Gemini), OpenCode (free models), Copilot or Kimi; its report comes back to you on the board.
+- Learned something a later agent here must know (a decision and its why, a trap and its fix, a convention)? Save it with mcp__orchestra__memory action "save": one fact, at most 2 lines.
 - Finish with a short report: files changed and anything left undone.`
 
 // --- Lean mode: the efficiency rules every agent of the team follows, on by default -------------------
@@ -1381,7 +1382,86 @@ const logLaunch = async ($: EngineInterface, entry: Record<string, unknown>) => 
   await writeShared($, LAUNCH_LOG, `${[...old.split('\n').filter(Boolean).slice(-499), JSON.stringify(entry)].join('\n')}\n`)
 }
 
-const effortInName = (model: string) => /-(low|medium|high)$/.exec(model)?.[1]
+// --- Memory ------------------------------------------------------------------
+// Small cards (one fact each) that outlive the session: agents get the few that match their task, the orchestrator searches the rest.
+// shortcut: word match, no embeddings; upgrade when searches miss cards that exist (launches.jsonl "cards" column tells).
+
+const MEMORY_FILE = `${DIR}/memory.jsonl`
+const MEMORY_PROMPT = (n: number) =>
+  `Project memory: ${n} card${n === 1 ? '' : 's'} in ${MEMORY_FILE}. Before designing or debugging something that may have come up before, call mcp__orchestra__memory action "search" (query, files). Save a decision with its why, a trap with its fix, or a convention with action "save": one fact per card, at most 2 lines. Agents you start get the matching cards in their brief and add their own from their report's Lessons section.`
+const CARD_KINDS = ['decision', 'gotcha', 'convention', 'model', 'note']
+type Card = { id: string; at: number; kind: string; text: string; files: string[]; from: string }
+const STOP_WORDS = new Set('the and for with this that from into are was not but you your has have its una uno los las del que con por para como esta este sin mas pero'.split(' '))
+// Cards reach free models' prompts: nothing that looks like a key is kept.
+const SECRET = /\b(?:sk-|nvapi-|AIza|ghp_|gho_|xox[bp]-|eyJ)[\w-]{10,}/
+
+const words = (s: string) =>
+  [...new Set(s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().match(/[a-z0-9_][a-z0-9_.-]{2,}/g) ?? [])].filter(w => !STOP_WORDS.has(w))
+
+const baseName = (path: string) => path.replace(/\\/g, '/').split('/').pop()!.toLowerCase()
+
+const readCards = async ($: EngineInterface): Promise<Card[]> => {
+  const raw = (await $.fs.exists(MEMORY_FILE).catch(() => false)) ? String(await $.fs.read(MEMORY_FILE).catch(() => '')) : ''
+  return raw.split('\n').flatMap(line => {
+    try {
+      const c = JSON.parse(line) as Card
+      return typeof c?.text === 'string' ? [{ ...c, files: Array.isArray(c.files) ? c.files : [] }] : []
+    } catch {
+      return []
+    }
+  })
+}
+
+/** Shared files weigh most, then matching words; a newer card wins a tie. */
+const searchCards = (cards: Card[], query: string, files: string[], now: number, n: number, min: number) => {
+  const terms = words(query)
+  const mine = files.map(baseName)
+  return cards
+    .map(c => {
+      const have = new Set(words(`${c.kind} ${c.text} ${c.files.join(' ')}`))
+      const hits = terms.filter(t => have.has(t)).length + 3 * c.files.filter(f => mine.includes(baseName(f))).length
+      return { c, s: hits === 0 ? 0 : hits + 1 / (1 + (now - c.at) / 2_592_000_000) }
+    })
+    .filter(x => x.s >= min)
+    .sort((a, b) => b.s - a.s)
+    .slice(0, n)
+    .map(x => x.c)
+}
+
+const cardLine = (c: Card) => `• (${c.kind}) ${c.text}${c.files.length ? ` [${c.files.map(baseName).join(', ')}]` : ''} — ${c.from}, ${new Date(c.at).toISOString().slice(0, 10)}`
+
+// shortcut: read-and-rewrite can drop a card when two runs end in the same instant; move to an append or a lock if cards go missing.
+const addCard = async ($: EngineInterface, card: Omit<Card, 'id' | 'at'>, now: number) => {
+  const text = oneLine(card.text, 400)
+  if (SECRET.test(text) || words(text).length < 3) return undefined
+  const all = await readCards($)
+  const key = words(text).join(' ')
+  if (all.some(c => words(c.text).join(' ') === key)) return undefined
+  const saved: Card = { id: `m${now.toString(36)}`, at: now, kind: CARD_KINDS.includes(card.kind) ? card.kind : 'note', text, files: card.files.slice(0, 8), from: card.from }
+  await writeShared($, MEMORY_FILE, `${[...all.slice(-499), saved].map(c => JSON.stringify(c)).join('\n')}\n`)
+  return saved
+}
+
+/** The "## Lessons" lines of a report, "kind: text" each; "none" saves nothing. */
+const lessonsIn = (report: string) => {
+  const section = /^##\s*Lessons\b[^\n]*\n([\s\S]*?)(?=^#{1,2}\s|(?![\s\S]))/im.exec(report)?.[1] ?? ''
+  return section
+    .split('\n')
+    .map(l => l.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').trim())
+    .filter(l => l !== '' && !/^(?:none|ninguna?|n\/a|nothing)\b/i.test(l))
+    .slice(0, 3)
+    .map(l => {
+      const m = /^(decision|gotcha|convention|model|note)\s*:\s*/i.exec(l)
+      return { kind: m ? m[1]!.toLowerCase() : 'note', text: m ? l.slice(m[0].length) : l }
+    })
+}
+
+const recallFor = async ($: EngineInterface, task: string, files: string[]) => {
+  const found = searchCards(await readCards($).catch(() => []), task, files, await $.clock.now(), 3, 2)
+  return found.length === 0 ? '' : `\n\nProject memory (lessons earlier agents left here; trust them unless the code says otherwise):\n${found.map(cardLine).join('\n')}`
+}
+
+const effortInName = (model: string) =>/-(low|medium|high)$/.exec(model)?.[1]
 
 const argvFor = (input: DelegateInput, prompt: string, reportPath: string) => {
   const write = input.write !== false
@@ -1532,7 +1612,7 @@ Files you own: ${owned.length > 0 ? owned.join(', ') : 'none named; change only 
 ${input.write === false ? 'This is a read-only task: change no files.\n' : ''}Files other agents hold right now (do not edit them): ${held.filter(([, c]) => c.label !== label).map(([p, c]) => `${p} (${c.label})`).join(', ') || 'none'}.
 Other agents running: ${live.map(a => `${a.label} [${PROVIDER_NAMES[a.provider]}] ${oneLine(a.task, 80)}`).join('; ') || 'none'}.
 Notes for you: ${allNotes.filter(n => n.to === label || n.to === group).map(line).join(' | ') || 'none'}.
-Recent board: ${allNotes.slice(-8).map(n => oneLine(line(n), 200)).join(' | ') || 'empty'}.
+Recent board: ${allNotes.slice(-8).map(n => oneLine(line(n), 200)).join(' | ') || 'empty'}.${await recallFor($, input.task ?? '', owned)}
 
 Shared board file: ${BOARD_FILE} (who holds which file, notes, other agents' reports in ${DIR}/reports/). It is rewritten as the team works: read it before you start, before you edit a file another agent may touch, and again before you finish.
 
@@ -1547,6 +1627,8 @@ Report format (Markdown):
 ## Files changed
 ## How I checked it
 ## Left undone or risky
+## Lessons
+0-3 lines a later agent on this project must know, "kind: text" with kind decision (with its why), gotcha (with its fix) or convention; "none" when nothing new. No secrets.
 ## Messages
 One line per message, "TO <agent or group>: <message>"; they are posted to the board.${(await isLean($)) ? `\n\n${LEAN_AGENT}\nEach report section at most 3 lines.` : ''}`
 }
@@ -1664,6 +1746,7 @@ const runExternal = async ($: EngineInterface, id: string, input: DelegateInput,
     firstOutputS: firstOut === undefined ? null : Math.round((firstOut - startedAt) / 1000),
     seconds: Math.round((endedAt - startedAt) / 1000),
     result: failed ? oneLine(why, 120) : 'ok',
+    cards: (prompt.match(/^• /gm) ?? []).length,
   }).catch(() => {})
   if (input.model && (firstOut !== undefined || hung)) {
     const health = hung
@@ -1715,6 +1798,7 @@ ${exitFailed && stderr.trim() ? `\n## stderr (tail)\n\`\`\`\n${stderr.trim().sli
   const freed = Object.values(await read($, claims)).filter(c => c.agentId === id).length
   await patchAgent($, id, { isRunning: false, doing: failed ? `failed: ${oneLine(why, 80)}` : 'done', report: reportPath })
   for (const msg of messagesIn(report)) await postNote($, { from: label, to: await resolveRecipient($, msg.to), text: msg.text })
+  if (!failed) for (const l of lessonsIn(report)) await addCard($, { ...l, files: input.files ?? [], from: `${label} (${agent?.model ?? input.model ?? provider})` }, endedAt).catch(() => {})
   const digest = report === '' ? { text: '', relayed: false } : await relay($, report, 'report')
   const summary = `${failed ? `FAILED (${why}). ` : ''}Report: ${reportPath}. ${digest.relayed ? digest.text : oneLine(report.replace(/^#+\s*/gm, ''), 300)}`
   await postNote($, { from: label, to: reader, text: summary, relayed: digest.relayed })
@@ -1895,6 +1979,23 @@ export const register: Register = on => {
       isDeferred: false,
     })
     await $.tool.register({
+      name: 'memory',
+      description:
+        'Project memory that lasts across sessions and agents. action "search" (query, optional files) returns the matching cards: decisions with their why, traps with their fix, conventions, how models behaved. action "save" (kind, text, optional files) adds one card: one fact, at most 2 lines, no secrets or personal data.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['search', 'save'] },
+          query: { type: 'string', description: 'For "search": words of the task or problem' },
+          kind: { type: 'string', enum: CARD_KINDS, description: 'For "save"' },
+          text: { type: 'string', description: 'For "save": the fact, with its why or fix' },
+          files: { type: 'array', items: { type: 'string' }, description: 'Files the card is about' },
+        },
+        required: ['action'],
+      },
+      isDeferred: false,
+    })
+    await $.tool.register({
       name: 'delegate',
       description:
         'Run a task on an external CLI agent in the background: provider "codex" (OpenAI Codex CLI), "agy" (Google Antigravity CLI: Gemini, 1M context), "opencode" (OpenCode CLI: free models), "copilot" (GitHub Copilot CLI) or "kimi" (Kimi Code CLI). It shows in the orchestra pane with its model, effort and live activity, the files you give it are claimed for it, it sees the board, and its final report is posted to the board (and sent back to the orchestrator as a message). action "start" (default) needs provider, task and label; "stop" needs id; "list" shows the external agents; "probe" (optional provider) sends every model one tiny prompt and records which ones the account accepts.',
@@ -1999,7 +2100,9 @@ export const register: Register = on => {
     const saver = (await saverOn($, await read($, limits), now)) ? [{ id: 'orchestra:saver', text: SAVER, scope: 'session' as const }] : []
     const hopped = hop >= 1 ? [{ id: 'orchestra:hop', text: HOPPED(hop), scope: 'session' as const }] : []
     const hubbed = hop === 0 && (await hubRoot($)) !== null ? [{ id: 'orchestra:hub', text: HUB_PROMPT, scope: 'session' as const }] : []
-    return { sections: [...sections, { id: 'orchestra:routing', text, scope: 'session' as const }, ...lean, ...saver, ...hubbed, ...hopped] }
+    const cards = (await readCards($).catch(() => [])).length
+    const memory = { id: 'orchestra:memory', text: MEMORY_PROMPT(cards), scope: 'session' as const }
+    return { sections: [...sections, { id: 'orchestra:routing', text, scope: 'session' as const }, memory, ...lean, ...saver, ...hubbed, ...hopped] }
   })
 
   on('session.measure', async ($, e, next) => {
@@ -2011,7 +2114,8 @@ export const register: Register = on => {
   })
 
   on('agent.spawn', async ($, e, next) => {
-    const started = await next(e)
+    const recalled = await recallFor($, e.prompt, []).catch(() => '')
+    const started = await next(recalled === '' ? e : { ...e, prompt: `${e.prompt}${recalled}` })
     if (started.agentId !== undefined) {
       const id = started.agentId
       const live = await read($, agents)
@@ -2128,6 +2232,21 @@ export const register: Register = on => {
     return {
       result: `For you:\n${forMe.join('\n') || '(none)'}\n\nGroups:\n${goals.join('\n') || '(none)'}\n\nRunning agents:\n${running.join('\n') || '(none)'}\n\nClaimed files:\n${held.join('\n') || '(none)'}\n\nOther notes:\n${others.join('\n') || '(none)'}`,
     }
+  })
+
+  on('tool.call', { tool: 'mcp__orchestra__memory' }, async ($, e) => {
+    const input = e as unknown as { action?: string; query?: string; kind?: string; text?: string; files?: string[]; agentId?: string }
+    const now = await $.clock.now()
+    const files = Array.isArray(input.files) ? input.files.map(String) : []
+    if (input.action === 'save') {
+      if (!input.text?.trim()) return { result: 'Error: "save" needs text.' }
+      const from = input.agentId === undefined ? 'orchestrator' : ((await read($, agents))[input.agentId]?.label ?? input.agentId)
+      const saved = await addCard($, { kind: input.kind ?? 'note', text: input.text, files, from }, now)
+      return { result: saved ? `Saved as ${saved.id}.` : 'Not saved: already in memory, too short, or it looks like a secret.' }
+    }
+    const all = await readCards($)
+    const found = searchCards(all, input.query ?? '', files, now, 8, 1)
+    return { result: found.length ? found.map(cardLine).join('\n') : `No card matches (${all.length} in memory).` }
   })
 
   on('tool.call', { tool: 'mcp__orchestra__delegate' }, async ($, e) => {
