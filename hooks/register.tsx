@@ -180,8 +180,8 @@ const ROLES = [
 type Tier = 'complex' | 'medium' | 'small'
 
 // What each kind of work is for, as the person split it.
-// Measured 8 Dec 2026: Nemotron 3 Ultra answered in 9 s and passed the RUT task; DeepSeek free hung.
-const DEEPSEEK_HINT = 'the preferred order below (primary Nemotron 3 Ultra on NVIDIA, the default when you name none)'
+// Measured 15 Dec 2026: DeepSeek V4.1 Flash passed the RUT task in 42 s, the fastest of nine.
+const DEEPSEEK_HINT = 'the preferred order below (primary DeepSeek V4.1 Flash, free on OpenCode Zen; the first is the default when you name none)'
 
 const ROLE_OF: Record<OrchestraProvider, string> = {
   claude: 'complex work: architecture, hard logic, cross-cutting changes, final integration. It spends this chat\'s 5-hour and weekly limits, so keep it for what needs it',
@@ -195,8 +195,8 @@ const ROLE_OF: Record<OrchestraProvider, string> = {
 // The tiers a model is fit for, by its id; one model can serve two.
 const TIER_MATCH: Record<Tier, RegExp> = {
   // Codex lists only its newest generation (newestPerLine), so the line name alone picks the tier.
-  complex: /opus|fable|gpt-[\d.]+-(astra|sol)$|gemini-4|argon|(^|[/-])k3$/,
-  medium: /sonnet|gpt-[\d.]+-(sol|terra)$|gemini-4-hydrogen-(high|medium)$|deepseek|big-pickle|nemotron-3-ultra|mistral-large|step-5|glm|qwen3-coder|kimi-k2|flash-lite|kimi-for-coding$|k3-256k|^auto$/,
+  complex: /opus|fable|gpt-[\d.]+-(astra|sol)$|gemini-4|argon|kimi-k3|(^|[/-])k3$/,
+  medium: /sonnet|gpt-[\d.]+-(sol|terra)$|gemini-4-hydrogen-(high|medium)$|deepseek|big-pickle|nemotron-3-ultra|mistral-large|step-5|glm|qwen3-coder|qwen4|muse-ember|kimi-k2|flash-lite|kimi-for-coding$|k3-256k|^auto$/,
   small: /haiku|gemini-4-hydrogen-low$|gpt-[\d.]+-luna$|deepseek|lightning|beam|mimo|minimax|flint|super-vl|nano|laguna|inkling|flash-lite/,
 }
 const TIER_NAMES: Record<Tier, string> = {
@@ -215,16 +215,19 @@ const FALLBACK_FIRST: Partial<Record<OrchestraExternal, string[]>> = {
   agy: ['gemini-4-hydrogen-high', 'gemini-4-hydrogen-xhigh', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-low'],
 }
 /**
- * OpenCode's models in the person's order, from the tests of 8 Dec 2026 (latency, then the RUT task):
+ * OpenCode's models in the person's order, from the tests of 8 and 15 Dec 2026 (latency, the RUT task, and the public index on the 15th):
  * primary, secondary, tertiary, then the slower ones for harder work. A task with no model, and a hung or
  * refused run's retry, take the first that is open (and, for the default, answered its last check).
  */
 const OPENCODE_RANK = [
-  'nvidia/nvidia/nemotron-3-ultra-550b-a55b', // 9 s, RUT 35 s
+  'opencode/deepseek-v4.1-flash-free', // 6 s, RUT 42 s
+  'opencode/muse-ember-1.1-free', // 8 s, RUT 75 s; daily cap
   'google/gemini-3.5-flash-lite', // 5 s, RUT 23 s
+  'nvidia/nvidia/nemotron-3-ultra-550b-a55b', // 9 s, RUT 35-161 s
   'nvidia/poolside/laguna-xs-2.1', // 8 s, RUT 46 s
-  'nvidia/stepfun-ai/step-5-preview', // 8 s, RUT 146 s
-  'nvidia/mistralai/mistral-large-4-1t-a52b', // 17 s, RUT 262 s
+  'nvidia/qwen/qwen4-35b-a3b', // 12 s, RUT 177 s
+  'nvidia/stepfun-ai/step-5-preview', // 8 s, RUT 146-354 s
+  'nvidia/moonshotai/kimi-k3.1-pro', // 27 s, RUT 470 s: hard work only
   'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free', // 8 s, RUT 23 s; OpenRouter's daily cap
 ]
 FALLBACK_FIRST.opencode = OPENCODE_RANK
@@ -274,7 +277,7 @@ ${ROLES.map(r => `- orchestra:${r.name} (default ${r.model}, effort ${r.effort})
 External CLI agents (mcp__orchestra__delegate): they run in the background, show in the orchestra pane, claim the files you give them, read the live board in .orchestra/BOARD.md, and leave a report in .orchestra/reports/ that comes back to you as a message. Set reportTo to whoever acts on the report and review to a different provider than the author. Models on this machine:
 - codex: ${modelList(all, 'codex', now)}. Only the newest generation of each line is listed: never ask for an older one. Effort medium or high by default, ultra only for the hardest work; fast: true doubles speed at higher usage.
 - agy: ${modelList(all, 'agy', now)}. Gemini 4 Argon for hard work, Gemini 4 Hydrogen (high by default) for the rest, never Gemini 3.8 Flash, Claude Opus/Sonnet here before a Claude Code subagent, GPT-OSS for cheap drafts; the id carries its effort.
-- opencode (pass the full id): ${modelList(all, 'opencode', now)}. Preferred order now (the person's ranking from their tests, adjusted by the last 7 days of runs and probes): ${order.slice(0, 5).join(', ')}; the first is the default when you name none. step-5 and mistral-large are correct but slow: for harder parts where time is fine. flint is slow.
+- opencode (pass the full id): ${modelList(all, 'opencode', now)}. Preferred order now (the person's ranking from their tests, adjusted by the last 7 days of runs and probes): ${order.slice(0, 5).join(', ')}; the first is the default when you name none. step-5 is correct but slow: for harder parts where time is fine. kimi-k3.1-pro is the strongest and the slowest (about 8 min for a small task): hard parts only. flint is slow.
 - copilot: always auto (Copilot picks the model from what the plan allows); do not pass model or effort.
 - kimi: ${modelList(all, 'kimi', now)}.
 - A model the account refuses (plan, credits, sign-in) is marked and left out for a while, and the agent retries once on another model of that CLI by itself. delegate action "probe" (with or without provider) re-checks which models answer, at the cost of one tiny prompt each.
