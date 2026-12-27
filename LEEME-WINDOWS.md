@@ -59,6 +59,12 @@ Ejecuta cada CLI una vez en tu terminal para iniciar sesión y aceptar la confia
 
 **4. Comprueba.** En una sesión nueva, pide: *"usa el delegate de orchestra con action probe"*. Cada modelo que responda queda marcado como disponible.
 
+## Panel web
+
+Con el Hub en el equipo, cada sesión deja corriendo un panel en <http://localhost:4777> y abre el navegador si no estaba levantado. `/orchestra panel` lo vuelve a abrir. Muestra cuotas, modelos de OpenCode, tareas y revisiones. El botón **Refrescar cuotas** consulta los CLI de Claude, Codex y Antigravity sin gastar cuota. Necesita Node.js.
+
+Su código está en `panel/` y sus pruebas corren con `node --test panel/servidor.test.mjs`. Guarda su historial en `orchestra-panel`, junto a la carpeta del Hub.
+
 ## Problemas frecuentes
 
 - **Un CLI aparece como "not installed" aunque está instalado.** Reinicia la app. Si sigue igual, ejecuta `where.exe <cli>` en PowerShell. Si solo aparece un `.cmd`, ese CLI no tiene `.exe` (ver la tabla).

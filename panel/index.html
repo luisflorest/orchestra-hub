@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Panel de Orchestra</title>
+<link rel="icon" href="data:,">
+<style>
+:root{color-scheme:light;--page:#f9f9f9;--card:#fff;--ink:#191919;--ink2:#666;--grid:#e7e7e7;--axis:#c2c2c2;--ring:rgba(11,11,11,.1);
+--good:#0aac23;--warning:#fbb315;--critical:#dc3c3d;--idle:#a3a3a3;--s1:#257de0;--s2:#f47230;--s3:#00b894;--s4:#f2a600;--s5:#ee7fac;--s6:#008a17;--s7:#6a4ce2;--s8:#ec4647}
+:root[data-theme=dark]{color-scheme:dark;--page:#0b0b0b;--card:#191919;--ink:#efefef;--ink2:#9c9c9c;--grid:#303030;--axis:#474747;--ring:rgba(255,255,255,.1);
+--idle:#757575;--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b;--s6:#0aac23;--s7:#9887ef;--s8:#eb6263}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:1280px;margin:0 auto;padding:24px}
+header{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin-bottom:20px}
+h1{font-size:20px;margin:0;flex:1 1 220px}
+h2{font-size:15px;margin:0}
+.muted{color:var(--ink2);font-size:13px}
+button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--axis);border-radius:6px;padding:5px 12px;cursor:pointer}
+button:disabled{opacity:.6;cursor:progress}
+:focus-visible{outline:2px solid var(--s1);outline-offset:2px}
+#aviso{border:1px solid var(--critical);border-radius:8px;padding:10px 14px;margin-bottom:16px;background:var(--card)}
+[hidden]{display:none!important}
+.card{background:var(--card);border:1px solid var(--ring);border-radius:10px;padding:16px;min-width:0}
+#cuotas{display:grid;grid-template-columns:repeat(auto-fit,minmax(284px,1fr));gap:16px;margin-bottom:16px}
+#graficos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.wide{grid-column:1/-1}
+.top{display:flex;align-items:center;gap:8px;justify-content:space-between}
+.name{display:flex;align-items:center;gap:8px;font-weight:600}
+.dot{width:10px;height:10px;border-radius:50%;flex:none}
+.sq{width:10px;height:10px;border-radius:2px;flex:none}
+.tag{font-size:12px;display:flex;align-items:center;gap:5px;white-space:nowrap}
+.tag b{width:16px;height:16px;border-radius:50%;display:grid;place-items:center;font-size:11px;line-height:1;color:#fff}
+.big{font-size:30px;font-weight:600;line-height:1.2;margin:10px 0 0}
+.big small{font-size:13px;font-weight:400;color:var(--ink2)}
+.bar{height:8px;border-radius:4px;background:var(--grid);margin:4px 0 0;overflow:hidden}
+.meter{margin:10px 0}
+.meter .top,.week .top{font-size:13px}
+.week{margin:14px 0 10px;padding-top:12px;border-top:1px solid var(--grid)}
+.days{position:relative;height:10px;margin:22px 0 4px;background:var(--grid);border-radius:3px}
+.days i{position:absolute;top:0;height:100%}
+.days .past{background:var(--idle)}
+.days .sep{width:2px;margin-left:-1px;background:var(--card)}
+.days .now{width:3px;margin-left:-1.5px;top:-4px;height:18px;border-radius:2px;background:var(--ink);box-shadow:0 0 0 2px var(--card)}
+.days .renew{top:-21px;width:16px;margin-left:-8px;height:16px;font-style:normal;font-size:15px;line-height:16px;text-align:center}
+.models{list-style:none;margin:4px 0 0;padding:0;font-size:13px}
+.models li{display:grid;grid-template-columns:12px 1fr auto;gap:8px;padding:5px 0;border-bottom:1px solid var(--grid);overflow-wrap:anywhere}
+.models small{display:block;color:var(--ink2);font-size:12px}
+.line{white-space:nowrap;letter-spacing:-.01em}
+.names{display:grid;grid-template-columns:repeat(7,1fr);text-align:center;font-size:12px;color:var(--ink2);margin-bottom:6px}
+.names b{color:var(--ink)}
+.bar i{display:block;height:100%;border-radius:0 4px 4px 0}
+.legend{display:flex;flex-wrap:wrap;gap:4px 16px;margin:8px 0;font-size:13px;color:var(--ink2)}
+.legend span{display:flex;align-items:center;gap:6px}
+.row{display:grid;grid-template-columns:110px 1fr 40px;gap:10px;align-items:center;padding:7px 0}
+.track{display:flex;gap:2px;height:18px}
+.track i{height:100%;min-width:3px}
+.track i:last-child{border-radius:0 4px 4px 0}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+svg{display:block;width:100%;height:auto;margin-top:6px}
+svg text{fill:var(--ink2);font-size:12px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13px;margin-top:8px}
+th{text-align:left;color:var(--ink2);font-weight:500}
+th,td{padding:8px 12px 8px 0;border-bottom:1px solid var(--grid);vertical-align:top;overflow-wrap:anywhere}
+td.nw{white-space:nowrap}
+details{margin-top:10px;font-size:13px}
+summary{cursor:pointer;color:var(--ink2)}
+#tip{position:fixed;pointer-events:none;background:var(--card);border:1px solid var(--axis);border-radius:6px;padding:8px 10px;font-size:13px;white-space:pre-line;box-shadow:0 2px 10px rgba(0,0,0,.15);z-index:9}
+@media(max-width:800px){main{padding:16px}#graficos{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>Panel de Orchestra</h1>
+  <span class="muted" id="hora" role="status">Cargando…</span>
+  <button id="refrescar" type="button">↻ Refrescar cuotas</button>
+  <button id="tema" type="button"></button>
+</header>
+<div id="aviso" role="alert" hidden></div>
+<section id="cuotas" aria-label="Cuotas por proveedor"></section>
+<section id="graficos">
+  <div class="card wide" id="modelos"></div>
+  <div class="card wide" id="consumo"></div>
+  <div class="card" id="lanzamientos"></div>
+  <div class="card" id="tareas"></div>
+  <div class="card wide" id="revisiones"></div>
+  <div class="card wide" id="reservas"></div>
+</section>
+</main>
+<div id="tip" hidden></div>
+<script>
+// Para un proveedor nuevo: agrega aquí su nombre. Sin esto igual aparece, con su id como nombre.
+// El orden define el color; agrega al final para no cambiar los colores existentes (hay 8).
+const PROVIDERS = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity', opencode: 'OpenCode' };
+
+const $ = (id) => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => {
+  const { style, ...rest } = props;
+  const n = Object.assign(document.createElement(tag), rest);
+  if (style) n.style.cssText = style;
+  n.append(...kids.filter((k) => k != null));
+  return n;
+};
+const svg = (tag, attrs = {}, txt) => {
+  const n = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const k in attrs) n.setAttribute(k, attrs[k]);
+  if (txt != null) n.textContent = txt;
+  return n;
+};
+const fmt = (o) => { const f = new Intl.DateTimeFormat('es-CL', { hourCycle: 'h23', ...o }); return (t) => f.format(new Date(t)); };
+const when = fmt({ day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const whenDay = fmt({ weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const clock = fmt({ hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const hm = fmt({ hour: '2-digit', minute: '2-digit' });
+const nameOf = (id) => PROVIDERS[id] ?? id;
+let ids = [];
+const colorOf = (id) => { const i = ids.indexOf(id); return i < 8 ? `var(--s${i + 1})` : 'var(--idle)'; };
+const sq = (color, cls = 'sq') => el('i', { className: cls, style: `background:${color}` });
+const legend = (items) => el('div', { className: 'legend' }, ...items.map(([label, color]) => el('span', {}, sq(color), label)));
+const table = (heads, rows) => el('div', { className: 'scroll' }, el('table', { style: `min-width:${heads.length > 3 ? 720 : 280}px` },
+  el('thead', {}, el('tr', {}, ...heads.map((h) => el('th', { scope: 'col' }, h)))),
+  el('tbody', {}, ...rows.map((r) => el('tr', {}, ...r.map((c, i) => el('td', { className: i === 0 ? 'nw' : '' }, c)))))));
+const muted = (t) => el('div', { className: 'muted' }, t);
+
+const tip = $('tip');
+function showTip(e, txt) {
+  tip.textContent = txt; tip.hidden = false;
+  const r = tip.getBoundingClientRect();
+  tip.style.left = Math.max(4, Math.min(e.clientX + 14, innerWidth - r.width - 8)) + 'px';
+  tip.style.top = Math.max(4, Math.min(e.clientY + 14, innerHeight - r.height - 8)) + 'px';
+}
+const hover = (n, txt) => { n.onpointermove = (e) => showTip(e, txt); n.onpointerleave = () => { tip.hidden = true; }; return n; };
+
+const LEVEL = { good: ['✓', 'Normal'], warning: ['!', 'Alerta: sobre 80%'], critical: ['✕', 'Crítico: sobre 95%'], none: ['–', 'Sin cuota medida'] };
+const SOURCE = { measured: 'medido', estimated: 'estimado', refusals: 'según rechazos', saved: 'de la última lectura guardada', unknown: 'aún sin lectura' };
+
+function quotaCard(id, q) {
+  const stopped = q.blocked.some((b) => b.id === '*');
+  const level = stopped ? 'critical' : q.level;
+  const [icon, word] = stopped ? ['✕', 'Bloqueado'] : LEVEL[level];
+  const color = level === 'none' ? 'var(--idle)' : `var(--${level})`;
+  const badge = el('b', { style: `background:${color}${level === 'warning' ? ';color:#0b0b0b' : ''}` }, icon);
+  const has = q.weekly != null;
+  return el('article', { className: 'card', id: `cuota-${id}` },
+    el('div', { className: 'top' }, el('span', { className: 'name' }, sq(colorOf(id), 'dot'), nameOf(id), q.plan || q.group ? el('span', { className: 'muted', style: 'font-weight:400' }, q.plan ? `plan ${q.plan}` : q.group.replace(/ models$/i, '')) : null), el('span', { className: 'tag' }, badge, word)),
+    id === 'opencode' && data.models ? modelList(data.models) : el('div', { className: 'big' }, has ? `${q.weekly}% ` : '— ', el('small', {}, has ? `usado · ${Math.max(0, 100 - q.weekly)}% disponible` : 'sin porcentaje semanal')),
+    has ? meter('Semana', q.weekly) : null,
+    q.h5 != null ? meter('Ventana de 5 horas', q.h5, Date.parse(q.resets5hAt) > data.now ? `Se renueva a las ${hm(q.resets5hAt)}` : null) : null,
+    has ? weekStrip(q) : null,
+    ...q.others.filter((o) => o.weekly != null).map((o) => muted(`${o.name}: ${o.weekly}% de la semana${o.h5 == null ? '' : ` · ${o.h5}% de 5 horas`}`)),
+    q.blocked.length ? muted(`Bloqueos: ${q.blocked.map((b) => b.id === '*' ? 'todo el proveedor' : b.id).join(', ')}`) : null,
+    id === 'opencode' && data.models ? null : muted(`Dato ${SOURCE[q.source] ?? q.source} · ${when(q.at)}`));
+}
+
+const ROUTES = { opencode: 'Zen', nvidia: 'NVIDIA', google: 'Google', groq: 'Groq', openrouter: 'OpenRouter' };
+const modelName = (id) => id === 'openrouter/openrouter/free' ? 'openrouter/free' : id.split('/').pop().replace(/[-:]free$/, '');
+const routeOf = (id) => ROUTES[id.split('/')[0]] ?? id.split('/')[0];
+function modelList(m) {
+  return el('div', {},
+    el('div', { className: 'big' }, `${m.available} de ${m.total} `, el('small', {}, 'modelos disponibles')),
+    el('div', { className: 'top', style: 'margin-top:10px;font-size:13px' }, el('span', {}, 'Top 5 para Orchestra'), el('span', { className: 'muted' }, 'responde en')),
+    el('ol', { className: 'models' }, ...m.list.filter((x) => x.ok).slice(0, 5).map((x, i) => el('li', {}, el('span', { className: 'num' }, String(i + 1)),
+      el('span', { title: x.id }, modelName(x.id), el('small', {}, routeOf(x.id))), el('span', { className: 'num' }, x.s == null ? '—' : `${Math.round(x.s)} s`)))),
+    el('div', { className: 'muted', style: 'margin-top:10px' }, m.at ? `Última prueba · ${when(m.at)}` : 'Aún sin pruebas'));
+}
+
+// La misma lista que muestra la ventana de Orchestra: los que responden, en el orden en que se usarían; luego el resto.
+const modelTable = (m) => !m ? [el('h2', {}, 'Modelos de OpenCode'), muted('No encontré los datos del plugin Orchestra.')] : [
+  el('h2', {}, `Modelos de OpenCode: ${m.available} de ${m.total} responden`), muted('En el orden en que Orchestra los usaría. Son gratis y no tienen cuota; se muestra su última prueba.'),
+  table(['Lugar', 'Modelo', 'Proveedor', 'Estado', 'Última revisión', 'Últimos 7 días'], m.list.map((x, i) => [
+    x.ok ? `${i + 1}°` : '—', el('span', { title: x.id }, modelName(x.id)), routeOf(x.id),
+    el('span', { className: 'tag' }, el('b', { style: `background:${x.ok ? 'var(--good)' : x.at ? 'var(--critical)' : 'var(--idle)'}` }, x.ok ? '✓' : x.at ? '✕' : '–'), x.ok ? `${String(x.s ?? '?').replace('.', ',')} s` : x.state),
+    x.at ? `${x.via} ${when(x.at)}` : '—', x.tries ? `${x.okDays} de ${x.tries} ok` : '—']))];
+
+function meter(label, pct, note) {
+  const color = pct > 95 ? 'var(--critical)' : pct > 80 ? 'var(--warning)' : 'var(--good)';
+  const bar = el('div', { className: 'bar' }, el('i', { style: `width:${Math.min(100, pct)}%;background:${color}` }));
+  bar.setAttribute('role', 'img'); bar.setAttribute('aria-label', `${label}: ${pct}% usado`);
+  return el('div', { className: 'meter' }, el('div', { className: 'top' }, el('span', {}, label), el('span', {}, `${pct}%`)), bar, note ? muted(note) : null);
+}
+
+// Semana de lunes a domingo. Como la cuota se renueva cada 7 días, el ciclo da la vuelta: lo transcurrido
+// se pinta desde el día de renovación hasta hoy, y si cruza el domingo sigue desde el lunes.
+const DAY = 864e5;
+const weekPos = (t) => { const d = new Date(t); return ((d.getDay() + 6) % 7 + (d.getHours() + d.getMinutes() / 60) / 24) / 7 * 100; };
+function weekStrip(q) {
+  const now = data.now, reset = Date.parse(q.resetsWeeklyAt);
+  // Sin uso, el proveedor responde siempre "en 7 días": el ciclo todavía no parte.
+  const idle = q.weekly === 0 && reset - q.at > 7 * DAY - 36e5;
+  const known = !idle && reset > now && reset - now <= 7 * DAY;
+  const mark = (cls, left, width, txt) => el('i', { className: cls, style: `left:${left}%${width == null ? '' : `;width:${width}%`}` }, txt);
+  const today = weekPos(now), track = el('div', { className: 'days' });
+  let head = 'Avance de la semana', note = idle ? 'El ciclo parte con el primer uso' : 'No se informa cuándo se renueva';
+  if (known) {
+    const start = weekPos(reset), past = Math.round((1 - (reset - now) / (7 * DAY)) * 100);
+    track.append(...(today >= start ? [mark('past', start, today - start)] : [mark('past', start, 100 - start), mark('past', 0, today)]));
+    const h = Math.round((reset - now) / 36e5), left = h < 48 ? `${h} h` : `${Math.floor(h / 24)} d${h % 24 ? `, ${h % 24} h` : ''}`;
+    head = `Ha pasado el ${past}% del ciclo`;
+    note = `Renovación: ${whenDay(reset)} (en ${left})`;
+  }
+  track.append(...[1, 2, 3, 4, 5, 6].map((i) => mark('sep', i / 7 * 100)), mark('now', today));
+  if (known) track.append(mark('renew', weekPos(reset), null, '↻'));
+  track.setAttribute('role', 'img'); track.setAttribute('aria-label', `${head}. ${note}`);
+  const di = (new Date(now).getDay() + 6) % 7;
+  return el('div', { className: 'week' }, el('div', { className: 'top' }, el('span', {}, head)), track,
+    el('div', { className: 'names' }, ...['Lu', 'Ma', 'Mi', 'Ju', 'Vi', 'Sá', 'Do'].map((n, i) => el(i === di ? 'b' : 'span', {}, n))),
+    muted(`▎Hoy: ${whenDay(now)}`), el('div', { className: 'muted line' }, note));
+}
+
+function usageChart(d) {
+  const series = ids.filter((id) => d.history.some((h) => h.p[id] != null));
+  const title = [el('h2', {}, 'Consumo semanal por proveedor'), muted('Porcentaje usado de la cuota. Se registra solo mientras el panel está abierto; muestra hasta 7 días.')];
+  if (!series.length) return [...title, muted('Aún no hay lecturas guardadas. La primera aparece en menos de un minuto.')];
+  // El ancho del dibujo sigue al de la tarjeta para que el texto no se achique en pantallas angostas.
+  const W = Math.max(300, $('consumo').clientWidth - 32), H = 250, L = 42, R = 14, T = 12, B = 28;
+  const hist = d.history, t1 = d.now, t0 = Math.min(hist[0].at, t1 - 3600e3);
+  const x = (t) => L + (t - t0) / (t1 - t0) * (W - L - R), y = (v) => T + (1 - Math.min(v, 100) / 100) * (H - T - B);
+  const s = svg('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Consumo semanal por proveedor en el tiempo; los valores están en la tabla' });
+  for (const v of [0, 25, 50, 75, 100]) {
+    s.append(svg('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: v ? 'var(--grid)' : 'var(--axis)' }), svg('text', { x: L - 6, y: y(v) + 4, 'text-anchor': 'end' }, `${v}%`));
+  }
+  for (const [v, n, dy] of [[80, 'Alerta 80%', -4], [95, 'Crítico 95%', 13]]) {
+    s.append(svg('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: 'var(--ink2)', 'stroke-width': 1.5, 'stroke-dasharray': '6 4' }), svg('text', { x: L + 4, y: y(v) + dy }, n));
+  }
+  const ticks = W < 600 ? 2 : 5, label = t1 - t0 > 864e5 ? when : hm;
+  for (let i = 0; i <= ticks; i++) {
+    const t = t0 + (t1 - t0) * i / ticks;
+    s.append(svg('text', { x: x(t), y: H - 8, 'text-anchor': i === 0 ? 'start' : i === ticks ? 'end' : 'middle' }, label(t)));
+  }
+  for (const id of series) {
+    const pts = hist.filter((h) => h.p[id] != null).map((h) => [x(h.at), y(h.p[id])]);
+    // La última lectura vale hasta ahora: solo se guarda cuando cambia o cada 15 minutos.
+    const now = d.quotas[id]?.weekly;
+    if (now != null) pts.push([x(t1), y(now)]);
+    const [ex, ey] = pts.at(-1);
+    s.append(svg('polyline', { points: pts.map((p) => p.join()).join(' '), fill: 'none', stroke: colorOf(id), 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }),
+      svg('circle', { cx: ex, cy: ey, r: 5, fill: colorOf(id), stroke: 'var(--card)', 'stroke-width': 2 }));
+  }
+  const cross = svg('line', { y1: T, y2: H - B, stroke: 'var(--axis)', visibility: 'hidden' });
+  s.append(cross);
+  s.onpointermove = (e) => {
+    const r = s.getBoundingClientRect(), t = t0 + ((e.clientX - r.left) / r.width * W - L) / (W - L - R) * (t1 - t0);
+    const h = hist.reduce((a, b) => Math.abs(b.at - t) < Math.abs(a.at - t) ? b : a);
+    cross.setAttribute('x1', x(h.at)); cross.setAttribute('x2', x(h.at)); cross.setAttribute('visibility', 'visible');
+    showTip(e, `${when(h.at)}\n` + series.filter((id) => h.p[id] != null).map((id) => `${nameOf(id)}: ${h.p[id]}%`).join('\n'));
+  };
+  s.onpointerleave = () => { cross.setAttribute('visibility', 'hidden'); tip.hidden = true; };
+  const names = legend(series.map((id) => [d.quotas[id]?.weekly != null ? `${nameOf(id)}: ${d.quotas[id].weekly}%` : nameOf(id), colorOf(id)]));
+  return [...title, names, s, el('details', {}, el('summary', {}, 'Ver como tabla (últimas 20 lecturas)'),
+    table(['Fecha', ...series.map(nameOf)], hist.slice(-20).reverse().map((h) => [when(h.at), ...series.map((id) => h.p[id] == null ? '—' : `${h.p[id]}%`)])))];
+}
+
+function bars(rows, parts) {
+  const max = Math.max(1, ...rows.map((r) => parts.reduce((n, [k]) => n + (r[k] || 0), 0)));
+  return rows.map((r) => {
+    const total = parts.reduce((n, [k]) => n + (r[k] || 0), 0);
+    const track = el('div', { className: 'track', style: `width:${total / max * 100}%` },
+      ...parts.filter(([k]) => r[k]).map(([k, , c]) => el('i', { style: `flex:${r[k]};background:${c}` })));
+    return hover(el('div', { className: 'row' }, el('span', {}, r.name), el('div', {}, track), el('span', { className: 'num' }, String(total))),
+      `${r.name}\n` + parts.map(([k, l]) => `${l}: ${r[k] || 0}`).join('\n'));
+  });
+}
+
+function launchChart(d) {
+  const rows = ids.filter((id) => d.launches[id]).map((id) => ({ name: nameOf(id), ...d.launches[id] }));
+  const parts = [['ok', 'Correctos', 'var(--good)'], ['fail', 'Con falla', 'var(--critical)']];
+  return [el('h2', {}, 'Lanzamientos por proveedor'), muted('Agentes externos lanzados en los últimos 7 días. No incluye los subagentes de Claude.'),
+    ...(rows.length ? [legend(parts.map(([, l, c]) => [l, c])), ...bars(rows, parts),
+      el('details', {}, el('summary', {}, 'Ver como tabla'), table(['Proveedor', 'Correctos', 'Con falla'], rows.map((r) => [r.name, String(r.ok), String(r.fail)])))]
+      : [el('p', {}, 'Ninguno en los últimos 7 días.')])];
+}
+
+function taskChart(d) {
+  const states = [['terminada', 'Terminadas', 'var(--good)'], ['fallida', 'Fallidas', 'var(--critical)'], ['en curso', 'En curso', 'var(--s1)'], ['sin actualizar', 'Sin actualizar', 'var(--idle)']];
+  const rows = states.map(([k, name, c]) => ({ name, n: d.tasks.filter((t) => t.state === k).length, c }));
+  const open = d.tasks.filter((t) => t.state === 'en curso' || t.state === 'sin actualizar').sort((a, b) => b.at - a.at);
+  return [el('h2', {}, 'Tareas por estado'), muted('Último tablero de cada proyecto. "Sin actualizar": figura en curso, pero su tablero no cambia hace más de 1 hora.'),
+    ...rows.flatMap((r) => { const [row] = bars([r], [['n', 'Tareas', r.c]]); row.querySelector('.track').style.width = `${r.n / Math.max(1, ...rows.map((x) => x.n)) * 100}%`; return row; }),
+    open.length ? el('details', {}, el('summary', {}, `Ver las ${open.length} no terminadas`), table(['Tablero', 'Proyecto', 'Tarea', 'Estado'], open.map((t) => [when(t.at), t.project, t.label, t.state]))) : null];
+}
+
+const reviewTable = (d) => [el('h2', {}, 'Últimas revisiones cruzadas'), muted('Según los informes de agentes revisores. El resumen es texto del revisor, sin interpretar.'),
+  d.reviews.length ? table(['Fecha', 'Revisor', 'Trabajo revisado', 'Proyecto', 'Resumen'], d.reviews.map((r) => [
+    when(r.at), `${r.provider} · ${r.model.split('/').pop()}`, r.target ? `${r.target} (${r.targetProvider})` : r.label, r.project, (r.failed ? 'La revisión falló. ' : '') + (r.summary || 'Sin resumen')]))
+    : el('p', {}, 'No hay revisiones registradas.')];
+
+const claimList = (d) => [el('h2', {}, `File Guard: reservas activas, ${d.claims.active.length}`), muted(`${d.claims.expired} reservas vencidas siguen en la carpeta; ya no bloquean.`),
+  d.claims.active.length ? table(['Vence', 'Archivo', 'Reservado por'], d.claims.active.slice(0, 10).map((c) => [when(c.expiresAt), c.path, `${c.label} (${nameOf(c.platform)})`])) : null];
+
+let data = null;
+function render() {
+  const d = data;
+  const found = [...Object.keys(d.quotas), ...Object.keys(d.launches), ...d.history.flatMap((h) => Object.keys(h.p))];
+  ids = [...Object.keys(PROVIDERS), ...[...new Set(found)].filter((id) => !(id in PROVIDERS)).sort()];
+  const wasOpen = [...document.querySelectorAll('details')].filter((x) => x.open).map((x) => x.closest('.card').id);
+  const put = (id, kids) => $(id).replaceChildren(...kids.filter((k) => k != null));
+  put('cuotas', ids.filter((id) => d.quotas[id]).map((id) => quotaCard(id, d.quotas[id])));
+  put('modelos', modelTable(d.models)); put('consumo', usageChart(d)); put('lanzamientos', launchChart(d)); put('tareas', taskChart(d));
+  put('revisiones', reviewTable(d)); put('reservas', claimList(d));
+  for (const id of wasOpen) { const x = $(id).querySelector('details'); if (x) x.open = true; }
+  tip.hidden = true;
+}
+const warn = (t) => { $('aviso').hidden = !t; $('aviso').textContent = t; };
+async function load() {
+  try {
+    const r = await fetch('/api/datos');
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    data = await r.json();
+    render();
+    $('hora').textContent = `Actualizado ${clock(data.now)} · se refresca cada 60 s`;
+    warn(data.hubFound ? '' : 'No encontré datos de cuotas en .orchestra-hub\\quotas.');
+  } catch (e) {
+    console.warn(e);
+    warn(`No pude actualizar los datos${data ? `; se muestran los de las ${clock(data.now)}` : ''}. Abre una sesión de Claude o escribe /orchestra panel para volver a levantarlo.`);
+  }
+}
+
+$('refrescar').onclick = async (e) => {
+  const b = e.currentTarget, label = b.textContent;
+  b.disabled = true; b.textContent = '↻ Leyendo…';
+  let msg = '';
+  try {
+    const r = await fetch('/api/refrescar', { method: 'POST', headers: { 'x-panel': '1' } });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const failed = Object.entries((await r.json()).failed);
+    if (failed.length) msg = `No pude leer la cuota de ${failed.map(([id, why]) => `${nameOf(id)} (${why})`).join(', ')}. Se mantiene su lectura anterior.`;
+  } catch (err) { console.warn(err); msg = 'No pude refrescar las cuotas: el panel no respondió.'; }
+  await load();
+  if (msg) warn(msg);
+  b.disabled = false; b.textContent = label;
+};
+const root = document.documentElement, dark = matchMedia('(prefers-color-scheme: dark)');
+function theme() {
+  const t = localStorage.tema ?? (dark.matches ? 'dark' : 'light');
+  root.dataset.theme = t;
+  $('tema').textContent = t === 'dark' ? 'Modo claro' : 'Modo oscuro';
+}
+$('tema').onclick = () => { localStorage.tema = root.dataset.theme === 'dark' ? 'light' : 'dark'; theme(); };
+dark.onchange = theme;
+let timer; addEventListener('resize', () => { clearTimeout(timer); timer = setTimeout(() => data && render(), 150); });
+theme(); load(); setInterval(load, 60_000);
+</script>
+</body>
+</html>

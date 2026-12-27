@@ -576,6 +576,20 @@ const hubTick = async ($: EngineInterface) => {
   }
 }
 
+/**
+ * The web dashboard (panel/servidor.mjs), left running on its own on localhost:4777. "--servicio" opens the browser only
+ * when it was not running yet, and a newer plugin version replaces an older server; "--abrir" always opens the browser.
+ */
+const startPanel = async ($: EngineInterface, mode: '--servicio' | '--abrir') => {
+  const hub = await hubRoot($)
+  if (hub === null || !(await isWindows($))) return false
+  const quote = (s: string) => `'${s.replace(/'/g, "''")}'`
+  const args = [`"${$.plugin.root}\\panel\\servidor.mjs"`, `"--raiz=${hub.replace(/[\\/][^\\/]+$/, '')}"`, mode]
+  const script = `Start-Process -FilePath node -WindowStyle Hidden -ArgumentList ${args.map(quote).join(',')}`
+  const r = await $.process.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script], { timeoutMs: 20_000 })
+  return r.exitCode === 0
+}
+
 const releaseClaims = async ($: EngineInterface, id: string) => {
   await hubRelease($, id)
   return update($, claims, all => Object.fromEntries(Object.entries(all).filter(([, c]) => c.agentId !== id)))
@@ -2023,7 +2037,7 @@ export const register: Register = on => {
       },
       isDeferred: false,
     })
-    await $.command.register({ name: 'orchestra', description: 'Show the orchestra pane; "/orchestra lean on|off" toggles lean mode; "/orchestra saver on|off|auto" sets saver mode' })
+    await $.command.register({ name: 'orchestra', description: 'Show the orchestra pane; "/orchestra lean on|off" toggles lean mode; "/orchestra saver on|off|auto" sets saver mode; "/orchestra panel" opens the web dashboard' })
     void $.ui.open({ id: PANE, title: 'Orchestra' })
     const { rateLimits, context } = await $.session.usage()
     // A resumed session already has a filled window: show it before the first new reply names the model.
@@ -2049,6 +2063,7 @@ export const register: Register = on => {
     hop = Math.max(hop, Number(await $.env.get('ORCHESTRA_HOP').catch(() => undefined)) || 0)
     void hubTick($).catch(() => {})
     $.clock.every(60_000, () => void hubTick($).catch(() => {}))
+    if (hop === 0) void startPanel($, '--servicio').catch(() => {})
 
     return next(e)
   })
@@ -2085,6 +2100,10 @@ export const register: Register = on => {
       const used = weeklyUsed(await read($, limits), await $.clock.now())
       const active = setting === 'on' || (setting === 'auto' && used >= SAVER_AT)
       return { text: `Orchestra saver mode ${setting} (weekly Claude ${Math.round(used)}% used, auto from ${SAVER_AT}%): ${active ? 'active, delegating all it can, Gemini first' : 'not active'}.` }
+    }
+    if (word === 'panel') {
+      const isUp = await startPanel($, '--abrir').catch(() => false)
+      return { text: isUp ? 'Panel web de Orchestra: http://localhost:4777' : 'No pude levantar el panel web: necesita Windows, Node.js y la carpeta del Hub.' }
     }
     await $.store.set('paneClosed', false).catch(() => {})
     await $.ui.open({ id: PANE, title: 'Orchestra' })
