@@ -1,7 +1,7 @@
 // Panel de Orchestra: sirve la página y los datos en localhost. Solo LEE el hub y las carpetas .orchestra;
 // lo único que escribe es historial.jsonl y lecturas.json, en <raíz>/orchestra-panel (sobreviven a las actualizaciones).
-// Opciones: --raiz=<carpeta con .orchestra-hub>, --abrir (abre el navegador siempre),
-// --servicio (lo usa el plugin: abre el navegador solo si el panel no estaba corriendo).
+// Opciones: --raiz=<carpeta con .orchestra-hub>, --abrir (abre el navegador
+// predeterminado; sin ella no abre nada: el plugin lo muestra en el navegador integrado de la app).
 import { createServer } from 'node:http';
 import { appendFile, mkdir, open, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
@@ -242,7 +242,7 @@ const newer = (a, b) => a.localeCompare(b, 'en', { numeric: true }) > 0;
 async function start() {
   const version = json(await text(join(dirname(HERE), '.claude-plugin', 'plugin.json')))?.version ?? '0';
   const url = `http://localhost:${PORT}`, local = `http://127.0.0.1:${PORT}`;
-  const always = process.argv.includes('--abrir'), service = process.argv.includes('--servicio');
+  const always = process.argv.includes('--abrir');
   const openBrowser = () => spawn('cmd', ['/c', 'start', '', url], { windowsHide: true });
   const hosts = new Set([`localhost:${PORT}`, `127.0.0.1:${PORT}`]);
   await mkdir(DATA, { recursive: true });
@@ -293,7 +293,7 @@ async function start() {
     tick(); auto();
     setInterval(tick, MIN);
     setInterval(auto, 30 * MIN);
-    if (always || (service && !replaced)) openBrowser();
+    if (always) openBrowser();
   });
 }
 

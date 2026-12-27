@@ -577,17 +577,40 @@ const hubTick = async ($: EngineInterface) => {
 }
 
 /**
- * The web dashboard (panel/servidor.mjs), left running on its own on localhost:4777. "--servicio" opens the browser only
- * when it was not running yet, and a newer plugin version replaces an older server; "--abrir" always opens the browser.
+ * The web dashboard (panel/servidor.mjs), left running on its own on localhost:4777. A newer plugin version
+ * replaces an older server. "--abrir" also opens the person's default browser, for sessions without the app's own.
  */
-const startPanel = async ($: EngineInterface, mode: '--servicio' | '--abrir') => {
+const PANEL_URL = 'http://localhost:4777'
+const startPanel = async ($: EngineInterface, mode?: '--abrir') => {
   const hub = await hubRoot($)
   if (hub === null || !(await isWindows($))) return false
   const quote = (s: string) => `'${s.replace(/'/g, "''")}'`
-  const args = [`"${$.plugin.root}\\panel\\servidor.mjs"`, `"--raiz=${hub.replace(/[\\/][^\\/]+$/, '')}"`, mode]
+  const args = [`"${$.plugin.root}\\panel\\servidor.mjs"`, `"--raiz=${hub.replace(/[\\/][^\\/]+$/, '')}"`, ...(mode ? [mode] : [])]
   const script = `Start-Process -FilePath node -WindowStyle Hidden -ArgumentList ${args.map(quote).join(',')}`
   const r = await $.process.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script], { timeoutMs: 20_000 })
   return r.exitCode === 0
+}
+
+/**
+ * Shows the dashboard in the desktop app's own Browser pane. The app's tools and the server may still be starting, so it
+ * tries every 2 s; false where the session has no such pane (a terminal). A tab already on it is brought up only on request.
+ */
+const showPanel = async ($: EngineInterface, tries: number, isAsked = false) => {
+  const call = async (tool: `mcp__${string}__${string}`, args = {}) => {
+    const r = await $.tool.call({ tool, ...args }).catch(() => undefined)
+    return r?.isError ? '' : (r?.text ?? '')
+  }
+  for (let i = 0; i < tries; i++) {
+    if (i > 0) await $.clock.sleep(2000)
+    if (!(await $.http.fetch(`${PANEL_URL}/api/version`).then(r => r.status === 200, () => false))) continue
+    const tabs = await call('mcp__Claude_Browser__tabs_context')
+    if (tabs === '') continue
+    const isOpen = tabs.includes(PANEL_URL)
+    if (!isOpen && !(await call('mcp__Claude_Browser__preview_start', { url: PANEL_URL })).includes('"navOk": true')) continue
+    if (!isOpen || isAsked) await call('mcp__ccd_view__show_pane', { pane: 'preview' })
+    return true
+  }
+  return false
 }
 
 const releaseClaims = async ($: EngineInterface, id: string) => {
@@ -2063,7 +2086,7 @@ export const register: Register = on => {
     hop = Math.max(hop, Number(await $.env.get('ORCHESTRA_HOP').catch(() => undefined)) || 0)
     void hubTick($).catch(() => {})
     $.clock.every(60_000, () => void hubTick($).catch(() => {}))
-    if (hop === 0) void startPanel($, '--servicio').catch(() => {})
+    if (hop === 0) void startPanel($).then(isUp => isUp && showPanel($, 15)).catch(() => {})
 
     return next(e)
   })
@@ -2102,8 +2125,8 @@ export const register: Register = on => {
       return { text: `Orchestra saver mode ${setting} (weekly Claude ${Math.round(used)}% used, auto from ${SAVER_AT}%): ${active ? 'active, delegating all it can, Gemini first' : 'not active'}.` }
     }
     if (word === 'panel') {
-      const isUp = await startPanel($, '--abrir').catch(() => false)
-      return { text: isUp ? 'Panel web de Orchestra: http://localhost:4777' : 'No pude levantar el panel web: necesita Windows, Node.js y la carpeta del Hub.' }
+      const isUp = (await startPanel($).catch(() => false)) && ((await showPanel($, 4, true).catch(() => false)) || (await startPanel($, '--abrir').catch(() => false)))
+      return { text: isUp ? `Panel web de Orchestra: ${PANEL_URL}` : 'No pude levantar el panel web: necesita Windows, Node.js y la carpeta del Hub.' }
     }
     await $.store.set('paneClosed', false).catch(() => {})
     await $.ui.open({ id: PANE, title: 'Orchestra' })

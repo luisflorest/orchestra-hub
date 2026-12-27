@@ -61,7 +61,7 @@ Ejecuta cada CLI una vez en tu terminal para iniciar sesión y aceptar la confia
 
 ## Panel web
 
-Con el Hub en el equipo, cada sesión deja corriendo un panel en <http://localhost:4777> y abre el navegador si no estaba levantado. `/orchestra panel` lo vuelve a abrir. Muestra cuotas, modelos de OpenCode, tareas y revisiones. El botón **Refrescar cuotas** consulta los CLI de Claude, Codex y Antigravity sin gastar cuota. Necesita Node.js.
+Con el Hub en el equipo, cada sesión deja corriendo un panel en <http://localhost:4777> y lo abre en el navegador integrado de la app de Claude. `/orchestra panel` lo vuelve a mostrar; en una sesión de terminal, que no tiene navegador integrado, usa el predeterminado. Muestra cuotas, modelos de OpenCode, tareas y revisiones. El botón **Refrescar cuotas** consulta los CLI de Claude, Codex y Antigravity sin gastar cuota. Necesita Node.js.
 
 Su código está en `panel/` y sus pruebas corren con `node --test panel/servidor.test.mjs`. Guarda su historial en `orchestra-panel`, junto a la carpeta del Hub.
 

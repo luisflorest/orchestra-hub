@@ -904,3 +904,46 @@ test('a session another Orchestra started (hop 1) refuses to delegate to an exte
   const ids = ((await $.prompt.compose({ model: 'claude-opus-5-5', promptModel: 'claude-opus-5-5', surfaces: ['terminal'], tools: [], outputStyle: null, traits: [], sections: [] } as never)) as { sections: { id: string }[] }).sections.map(x => x.id)
   expect(ids).toContain('orchestra:hop')
 })
+
+test('a new session starts the web panel and shows it once in the app browser, waiting for the server', async ($, on) => {
+  const clock = mock.clock(on, { now: Date.parse('2099-03-04T05:06:00Z') })
+  mock.store(on, { catalog: [] })
+  for (const name of ['agent.register', 'tool.register', 'command.register'] as const) on(name, () => ({ value: undefined }) as never)
+  on('ui.open', () => ({ value: { isPlaced: true } }) as never)
+  on('session.usage', () => ({ value: { rateLimits: [], context: { window: 200_000 } } }) as never)
+  on('session.cwd', () => ({ value: 'D:\\p' }) as never)
+  on('session.start', () => ({ cwd: 'D:\\p' }) as never)
+  on('env.get', () => ({ value: undefined }) as never)
+  on('fs.exists', (_$, e) => ({ value: String((e as never as { path: string }).path).endsWith('PROTOCOL.md') }) as never)
+  const started: string[] = []
+  on('process.run', (_$, e) => {
+    const line = (e as never as { argv: string[] }).argv.join(' ')
+    if (line.includes('servidor.mjs')) started.push(line)
+    return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
+  })
+  let isUp = false
+  on('http.fetch', () => ({ value: { status: isUp ? 200 : 500, ok: isUp, headers: {}, text: '' } }) as never)
+  const calls: string[] = []
+  let tab = ''
+  on('tool.call', (_$, e) => {
+    const tool = String(e.tool)
+    if (!tool.startsWith('mcp__Claude_Browser__') && !tool.startsWith('mcp__ccd_view__')) return { result: '', text: '' } as never
+    calls.push(tool.split('__').at(-1)!)
+    if (tool.endsWith('preview_start')) tab = String((e as never as { url: string }).url)
+    const text = tool.endsWith('tabs_context') ? `{"tabs":["${tab}"]}` : '{"navOk": true}'
+    return { result: text, text } as never
+  })
+  await $.session.start({ cwd: 'D:\\p', surface: null, isInteractive: false } as never)
+  await clock.advance(4_000)
+  expect(started.length).toBe(1)
+  expect(started[0]).toMatch(/"--raiz=D:\\Plugin"/)
+  expect(started[0]).not.toMatch(/--abrir/)
+  expect(calls).toEqual([])
+  isUp = true
+  await clock.advance(6_000)
+  expect(calls).toEqual(['tabs_context', 'preview_start', 'show_pane'])
+  // A resumed session that still has the tab leaves the person's view alone.
+  await $.session.start({ cwd: 'D:\\p', surface: null, isInteractive: false } as never)
+  await clock.advance(6_000)
+  expect(calls.slice(3)).toEqual(['tabs_context'])
+})
