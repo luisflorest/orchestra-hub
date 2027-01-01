@@ -887,6 +887,31 @@ test('saver mode joins the prompt from 75% of the weekly Claude limit, and /orch
   expect(await ids()).toContain('orchestra:saver')
 })
 
+test('a quota alert shows once at 75% and once at 90% of each window, and rearms when the window resets', async ($, on) => {
+  const clock = mock.clock(on, { now: Date.parse('2099-01-01T08:00:00Z') })
+  mock.store(on)
+  on('session.measure', (_$, e) => ({ changed: e.changed }))
+  const toasts: string[] = []
+  const lines: string[] = []
+  on('ui.toast', (_$, e) => { toasts.push(e.text); return { value: undefined } as never })
+  on('ui.log', (_$, e) => { lines.push((e as never as { text: string }).text); return { value: undefined } as never })
+  const at = async (percentUsed: number, resetsAt = '2099-01-01T12:00:00Z', kind = 'five_hour') => {
+    const before = toasts.length
+    await $.session.measure({ changed: ['rateLimits'], rateLimits: [{ kind, percentUsed, resetsAt }] } as never)
+    return toasts.slice(before).join('\n')
+  }
+  expect(await at(74)).toBe('')
+  expect(await at(77)).toMatch(/Claude: cuota 5h al 77% \(pasó 75%\), se reinicia/)
+  expect(await at(80)).toBe('')
+  expect(await at(91)).toMatch(/al 91% \(pasó 90%\)/)
+  expect(await at(99)).toBe('')
+  // Each window counts on its own.
+  expect(await at(76, '2099-01-05T12:00:00Z', 'seven_day')).toMatch(/cuota Sem al 76%/)
+  await clock.advance(5 * 3_600_000)
+  expect(await at(78, '2099-01-01T17:00:00Z')).toMatch(/al 78% \(pasó 75%\)/)
+  expect(lines).toEqual(toasts)
+})
+
 test('a session another Orchestra started (hop 1) refuses to delegate to an external CLI or to hand off', async ($, on) => {
   memoryFs(on)
   await bootWith($, on, [{ provider: 'agy', id: 'gemini-4-hydrogen-high', name: 'Hydrogen', window: 1_000_000, efforts: [] }])

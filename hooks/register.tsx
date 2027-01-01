@@ -1235,6 +1235,11 @@ const applyQuotas = async ($: EngineInterface, fresh: Partial<Record<OrchestraEx
   const { codex, copilot, agy } = fresh
   await update($, quotas, q => ({ ...q, ...Object.fromEntries(Object.entries(fresh).filter(([, v]) => v !== undefined)) }))
   $.ui.invalidate('ui.render')
+  await alertQuotas($, [
+    ['Codex', codex?.windows ?? []],
+    ['Copilot', copilot?.windows ?? []],
+    ...(agy?.groups ?? []).map((g): [string, OrchestraLimit[]] => [`Gemini (AGY) ${g.name}`, g.windows]),
+  ])
   for (const [provider, q] of [['codex', codex], ['copilot', copilot]] as const) {
     const stop = provider === 'codex' ? QUOTA_STOP : 100
     const full = q?.windows.find(w => w.percentUsed >= stop && w.resetsAt !== undefined && Date.parse(w.resetsAt) > now)
@@ -1279,6 +1284,35 @@ const applyQuotas = async ($: EngineInterface, fresh: Partial<Record<OrchestraEx
 /** A window whose reset has passed since the reading is empty again. */
 const current = (l: OrchestraLimit, now: number): OrchestraLimit =>
   l.resetsAt !== undefined && Date.parse(l.resetsAt) <= now ? { kind: l.kind, percentUsed: 0 } : l
+
+// --- Quota alerts: a toast and a transcript line at 75% and 90% of any measured window, once per threshold and window ---
+const ALERT_AT = [90, 75]
+let alertRun: Promise<void> = Promise.resolve()
+
+const alertQuotas = ($: EngineInterface, sets: [string, OrchestraLimit[]][]) => {
+  // One at a time: two readings in flight would both see the threshold as not yet told.
+  alertRun = alertRun.then(async () => {
+    const now = await $.clock.now()
+    const told = { ...(((await $.store.get('quotaAlerts')) as Record<string, { at: number; until?: number }> | undefined) ?? {}) }
+    for (const [who, windows] of sets) {
+      for (const w of windows.map(x => current(x, now))) {
+        const key = `${who}:${w.kind}`
+        const prev = told[key]
+        // A window with a reset time rearms when that time passes; one without, when it drops below the first threshold.
+        const done = prev && (prev.until !== undefined ? prev.until > now : w.percentUsed >= 75) ? prev.at : 0
+        const hit = ALERT_AT.find(t => w.percentUsed >= t)
+        if (hit === undefined || hit <= done) continue
+        const until = w.resetsAt ? Date.parse(w.resetsAt) : undefined
+        told[key] = { at: hit, ...(until !== undefined ? { until } : {}) }
+        await $.store.set('quotaAlerts', told)
+        const text = `${hit >= 90 ? '🔴' : '🟠'} ${who}: cuota ${LIMIT_NAMES_ES[w.kind] ?? w.kind} al ${Math.round(w.percentUsed)}% (pasó ${hit}%)${until !== undefined ? `, se reinicia ${clockAt(until, now, DAYS_ES)}` : ''}`
+        $.ui.toast(text, { timeoutMs: 15_000 })
+        $.ui.log(text)
+      }
+    }
+  }).catch(() => {})
+  return alertRun
+}
 
 /**
  * One line per CLI for the routing prompt: used share in steps of 10 and the reset only near the limit.
@@ -2068,6 +2102,7 @@ export const register: Register = on => {
       await update($, main, () => ({ model: '', effort: '', tokens: context.tokens ?? 0, window: context.window }))
     }
     await update($, limits, () => rateLimits)
+    void alertQuotas($, [['Claude', [...rateLimits]]])
     // The last session's model list answers at once; a fresh read replaces it in the background.
     const cached = (await $.store.get('catalog')) as OrchestraModel[] | undefined
     if (Array.isArray(cached) && cached.length > 0) {
@@ -2154,6 +2189,7 @@ export const register: Register = on => {
   on('session.measure', async ($, e, next) => {
     if (e.changed.includes('rateLimits')) {
       await update($, limits, () => e.rateLimits)
+      await alertQuotas($, [['Claude', [...e.rateLimits]]])
       await hubPublishQuotas($, hubClaudeQuota(e.rateLimits, await readBlocks($), await $.clock.now())).catch(() => {})
     }
     return next(e)
