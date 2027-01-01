@@ -116,6 +116,7 @@ export async function claimFile($: EngineInterface, path: string, owner: string,
   if (dir === null) return undefined
   const key = await keyOf($, path)
   if (!(await inScope($, key))) return undefined
+  const inheritedOwner = (await $.env.get('ORCHESTRA_CLAIM_OWNER').catch(() => undefined))?.trim() || undefined
   const id = await claimId(key)
   const file = `${dir}\\claims\\${id}.json`
   for (let attempt = 0; attempt < 4; attempt++) {
@@ -131,6 +132,11 @@ export async function claimFile($: EngineInterface, path: string, owner: string,
     }
     if (held.owner === owner) {
       await writeAtomic($, file, { ...mine, claimedAt: held.claimedAt })
+      return undefined
+    }
+    // Delegated child process (e.g. spawned by orchestra-agy) inherits its parent's Hub claim owner.
+    // Allow editing the pre-claimed file while leaving held.owner intact so the parent keeps renewing/releasing it.
+    if (inheritedOwner && held.owner === inheritedOwner) {
       return undefined
     }
     if (Date.parse(held.expiresAt) > now) return held

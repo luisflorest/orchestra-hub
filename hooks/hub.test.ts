@@ -9,11 +9,11 @@ const NOW = Date.parse('2099-03-04T05:06:00Z')
  * ifVersion 0, rename that fails once the source is gone), a fixed clock and no environment variables.
  * Each call yields first, so two callers interleave as two processes would.
  */
-const fake = () => {
+const fake = (envMap: Record<string, string | undefined> = {}) => {
   const files = new Map<string, string>([[`${HUB}\\PROTOCOL.md`, '# v1']])
   const tick = () => new Promise(resolve => setTimeout(resolve, 0))
   const $ = {
-    env: { get: async () => undefined },
+    env: { get: async (k: string) => envMap[k] },
     clock: { now: async () => NOW, sleep: async () => tick() },
     fs: {
       exists: async (p: string) => {
@@ -142,4 +142,35 @@ test('quotas merge: newest measured numbers win, live refusals of both sides add
   )
   expect(open.opencode?.status).toBe('green')
   expect(open.antigravity?.status).toBe('green')
+})
+
+test('delegated worker inheriting ORCHESTRA_CLAIM_OWNER can edit its parent-claimed file while leaving the claim intact', async () => {
+  hub.setHubRoot(HUB)
+  const parentOwner = 'antigravity:agy-123:claude-1-abc'
+  const { $, files } = fake({ ORCHESTRA_CLAIM_OWNER: parentOwner })
+  const path = 'D:\\Plugin\\magister-ia\\cuaderno\\estilos.css'
+  const key = hub.normalizePath(path)
+  const file = `${HUB}\\claims\\${await hub.claimId(key)}.json`
+  files.set(
+    file,
+    JSON.stringify({
+      v: 1,
+      path: key,
+      owner: parentOwner,
+      label: 'MWG CSS & JS Designer',
+      platform: 'antigravity',
+      pid: 999,
+      claimedAt: '2099-03-04T05:00:00Z',
+      expiresAt: '2099-03-04T05:15:00Z',
+    }),
+  )
+  // Delegated Claude process with matching ORCHESTRA_CLAIM_OWNER is allowed and leaves parent owner intact
+  expect(await hub.claimFile($, path, 'claude:sess99:main', 'main', hub.AGENT_TTL)).toBeUndefined()
+  expect(JSON.parse(files.get(file)!).owner).toBe(parentOwner)
+
+  // Unrelated Claude session without ORCHESTRA_CLAIM_OWNER is still blocked by the parent claim
+  const other = fake()
+  other.files.set(file, files.get(file)!)
+  const blocked = await hub.claimFile(other.$, path, 'claude:other:main', 'main', hub.AGENT_TTL)
+  expect(blocked?.owner).toBe(parentOwner)
 })
