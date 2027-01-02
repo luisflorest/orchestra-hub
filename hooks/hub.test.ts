@@ -144,6 +144,18 @@ test('quotas merge: newest measured numbers win, live refusals of both sides add
   expect(open.antigravity?.status).toBe('green')
 })
 
+test('an unreadable providers-off.json turns every external provider off until it is read once, then the last reading holds', async () => {
+  hub.setHubRoot(HUB)
+  const { $, files } = fake()
+  const file = `${HUB}\\providers-off.json`
+  const broken = { ...$, fs: { ...($ as any).fs, exists: async () => true, read: async () => { throw new Error('EBUSY') } } } as never
+  expect([...(await hub.providersOff(broken))]).toContain('codex')
+  expect([...(await hub.providersOff(broken))]).toContain('agy')
+  files.set(file, '["codex"]')
+  expect([...(await hub.providersOff($))]).toEqual(['codex'])
+  expect([...(await hub.providersOff(broken))]).toEqual(['codex'])
+})
+
 test('delegated worker inheriting ORCHESTRA_CLAIM_OWNER can edit its parent-claimed file while leaving the claim intact', async () => {
   hub.setHubRoot(HUB)
   const parentOwner = 'antigravity:agy-123:claude-1-abc'

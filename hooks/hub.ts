@@ -31,11 +31,14 @@ let root: string | null | undefined
 export async function hubRoot($: EngineInterface) {
   if (root === undefined) {
     const dir = ((await $.env.get('ORCHESTRA_HUB').catch(() => undefined)) ?? HUB_DEFAULT).replace(/[\\/]+$/, '')
-    root = (await $.fs.exists(`${dir}\\PROTOCOL.md`).catch(() => false)) ? dir : null
+    const found = await $.fs.exists(`${dir}\\PROTOCOL.md`).catch(() => undefined)
+    // A failed check is not "no hub": ask again next time.
+    if (found === undefined) return null
+    root = found ? dir : null
   }
   return root
 }
-let off: ReadonlySet<string> = new Set()
+let off: ReadonlySet<string> | undefined
 /** Providers the person turned off on this machine: the names quoted in the hub's providers-off.json, e.g. ["codex"]. */
 export async function providersOff($: EngineInterface): Promise<ReadonlySet<string>> {
   const dir = await hubRoot($)
@@ -44,9 +47,9 @@ export async function providersOff($: EngineInterface): Promise<ReadonlySet<stri
   try {
     off = new Set((await $.fs.exists(file)) ? [...String(await $.fs.read(file)).matchAll(/"([a-z]+)"/g)].map(m => (m[1] === 'antigravity' ? 'agy' : m[1]!)) : [])
   } catch {
-    // Unreadable right now: the last reading holds, so a provider turned off does not come back by accident.
+    // Unreadable right now: the last reading holds; with none yet, every external provider counts as off.
   }
-  return off
+  return off ?? new Set(Object.keys(PROVIDER_PLATFORM))
 }
 
 /** Tests point the module at their own folder. */

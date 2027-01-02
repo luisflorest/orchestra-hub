@@ -164,11 +164,11 @@ async function findOrchestra(dir, depth = 6) {
 
 /** Proveedores apagados por la persona en este computador: ni se consulta su CLI ni se muestran. */
 export const parseOff = (s) => new Set([...s.matchAll(/"([a-z]+)"/g)].map((m) => (m[1] === 'agy' ? 'antigravity' : m[1])));
-let lastOff = new Set();
+let lastOff = null;
 const providersOff = async () => {
-  // Sin archivo, ninguno; si no se puede leer en este momento, vale la última lectura.
+  // Sin archivo, ninguno; si no se puede leer en este momento, vale la última lectura; sin ninguna previa, todos.
   const s = await readFile(join(ROOT, '.orchestra-hub', 'providers-off.json'), 'utf8').catch((e) => (e.code === 'ENOENT' ? '' : null));
-  return s === null ? lastOff : (lastOff = parseOff(s));
+  return s === null ? (lastOff ?? new Set(['claude', 'codex', 'antigravity', 'opencode', 'copilot', 'kimi'])) : (lastOff = parseOff(s));
 };
 
 async function readQuotas(now) {
