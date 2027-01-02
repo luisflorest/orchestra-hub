@@ -195,8 +195,8 @@ const ROLE_OF: Record<OrchestraProvider, string> = {
 // The tiers a model is fit for, by its id; one model can serve two.
 const TIER_MATCH: Record<Tier, RegExp> = {
   // Codex lists only its newest generation (newestPerLine), so the line name alone picks the tier.
-  complex: /opus|fable|gpt-[\d.]+-(astra|sol)$|gemini-4|argon|kimi-k3|(^|[/-])k3$/,
-  medium: /sonnet|gpt-[\d.]+-(sol|terra)$|gemini-4-hydrogen-(high|medium)$|deepseek|big-pickle|nemotron-3-ultra|mistral-large|step-5|glm|qwen3-coder|qwen4|muse-ember|kimi-k2|flash-lite|kimi-for-coding$|k3-256k|^auto$/,
+  complex: /opus|fable|gpt-[\d.]+-(astra|sol)$|gemini-4|argon|kimi-k3|intellect-4|(^|[/-])k3$/,
+  medium: /sonnet|gpt-[\d.]+-(sol|terra)$|gemini-4-hydrogen-(high|medium)$|deepseek|big-pickle|nemotron-3-ultra|mistral-large|step-5|glm|qwen3-coder|qwen4|particle-1|muse-ember|kimi-k2|flash-lite|kimi-for-coding$|k3-256k|^auto$/,
   small: /haiku|gemini-4-hydrogen-low$|gpt-[\d.]+-luna$|deepseek|lightning|beam|mimo|minimax|flint|super-vl|nano|laguna|inkling|flash-lite/,
 }
 const TIER_NAMES: Record<Tier, string> = {
@@ -225,7 +225,9 @@ const OPENCODE_RANK = [
   'google/gemini-3.5-flash-lite', // 5 s, RUT 23 s
   'nvidia/nvidia/nemotron-3-ultra-550b-a55b', // 9 s, RUT 35-161 s
   'nvidia/poolside/laguna-xs-2.1', // 8 s, RUT 46 s
+  'openrouter/particle-ai/particle-1:free', // 5 s, RUT 64 s (1 Jan 2027)
   'nvidia/qwen/qwen4-35b-a3b', // 12 s, RUT 177 s
+  'openrouter/prime-intellect/intellect-4:free', // 11 s, RUT 121 s (1 Jan 2027): harder work without hurry
   'nvidia/stepfun-ai/step-5-preview', // 8 s, RUT 146-354 s
   'nvidia/moonshotai/kimi-k3.1-pro', // 27 s, RUT 470 s: hard work only
   'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free', // 8 s, RUT 23 s; OpenRouter's daily cap
@@ -277,7 +279,7 @@ ${ROLES.map(r => `- orchestra:${r.name} (default ${r.model}, effort ${r.effort})
 External CLI agents (mcp__orchestra__delegate): they run in the background, show in the orchestra pane, claim the files you give them, read the live board in .orchestra/BOARD.md, and leave a report in .orchestra/reports/ that comes back to you as a message. Set reportTo to whoever acts on the report and review to a different provider than the author. Models on this machine:
 - codex: ${modelList(all, 'codex', now)}. Only the newest generation of each line is listed: never ask for an older one. Effort medium or high by default, ultra only for the hardest work; fast: true doubles speed at higher usage.
 - agy: ${modelList(all, 'agy', now)}. Gemini 4 Argon for hard work, Gemini 4 Hydrogen (high by default) for the rest, never Gemini 3.8 Flash, Claude Opus/Sonnet here before a Claude Code subagent, GPT-OSS for cheap drafts; the id carries its effort.
-- opencode (pass the full id): ${modelList(all, 'opencode', now)}. Preferred order now (the person's ranking from their tests, adjusted by the last 7 days of runs and probes): ${order.slice(0, 5).join(', ')}; the first is the default when you name none. step-5 is correct but slow: for harder parts where time is fine. kimi-k3.1-pro is the strongest and the slowest (about 8 min for a small task): hard parts only. flint is slow.
+- opencode (pass the full id): ${modelList(all, 'opencode', now)}. Preferred order now (the person's ranking from their tests, adjusted by the last 7 days of runs and probes): ${order.slice(0, 5).join(', ')}; the first is the default when you name none. step-5 is correct but slow: for harder parts where time is fine. kimi-k3.1-pro is the strongest and the slowest (about 8 min for a small task): hard parts only. intellect-4 is for harder parts without hurry; its free access may retain what it is sent and particle-1's policy is unknown, so never send either one bank or personal data. flint is slow.
 - copilot: always auto (Copilot picks the model from what the plan allows); do not pass model or effort.
 - kimi: ${modelList(all, 'kimi', now)}.
 - A model the account refuses (plan, credits, sign-in) is marked and left out for a while, and the agent retries once on another model of that CLI by itself. delegate action "probe" (with or without provider) re-checks which models answer, at the cost of one tiny prompt each.
