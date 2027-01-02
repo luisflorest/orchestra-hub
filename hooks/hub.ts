@@ -41,15 +41,17 @@ export async function hubRoot($: EngineInterface) {
 let off: ReadonlySet<string> | undefined
 /** Providers the person turned off on this machine: the names quoted in the hub's providers-off.json, e.g. ["codex"]. */
 export async function providersOff($: EngineInterface): Promise<ReadonlySet<string>> {
+  const unknown = () => off ?? new Set(Object.keys(PROVIDER_PLATFORM))
   const dir = await hubRoot($)
-  if (dir === null) return new Set()
+  // root still undefined: the check itself failed, which does not prove there is no hub.
+  if (dir === null) return root === undefined ? unknown() : new Set()
   const file = `${dir}\\providers-off.json`
   try {
     off = new Set((await $.fs.exists(file)) ? [...String(await $.fs.read(file)).matchAll(/"([a-z]+)"/g)].map(m => (m[1] === 'antigravity' ? 'agy' : m[1]!)) : [])
   } catch {
     // Unreadable right now: the last reading holds; with none yet, every external provider counts as off.
   }
-  return off ?? new Set(Object.keys(PROVIDER_PLATFORM))
+  return unknown()
 }
 
 /** Tests point the module at their own folder. */

@@ -97,6 +97,7 @@ const CODEX_STREAM = [
   .join('\n')
 
 test('an external Codex agent runs in the background, shows in the pane, claims what it edits and reports on the board', async ($, on) => {
+  memoryFs(on)
   mock.clock(on, { now: 0 })
   mock.store(on)
   on('process.run', (_$, e) => ({ value: {
@@ -171,6 +172,7 @@ test('an external Codex agent runs in the background, shows in the pane, claims 
 })
 
 test('an Antigravity (Gemini) agent streams its tool steps into the pane and its answer onto the board', async ($, on) => {
+  memoryFs(on)
   mock.clock(on, { now: 0 })
   mock.store(on, {
     catalog: [{ provider: 'agy', id: 'gemini-3.8-flash-high', name: 'Gemini 3.8 Flash (High)', window: 1_000_000, efforts: [] }],
@@ -218,6 +220,7 @@ test('an Antigravity (Gemini) agent streams its tool steps into the pane and its
 })
 
 test('agents sit in groups with their goal, split by Claude, Codex and Gemini, on the terminal and the desktop', async ($, on) => {
+  memoryFs(on)
   mock.clock(on, { now: 0 })
   mock.store(on, {
     catalog: [{ provider: 'codex', id: 'gpt-6-luna', name: 'Fast', window: 272_000, efforts: ['medium'] }],

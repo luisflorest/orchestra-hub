@@ -151,6 +151,13 @@ test('an unreadable providers-off.json turns every external provider off until i
   const broken = { ...$, fs: { ...($ as any).fs, exists: async () => true, read: async () => { throw new Error('EBUSY') } } } as never
   expect([...(await hub.providersOff(broken))]).toContain('codex')
   expect([...(await hub.providersOff(broken))]).toContain('agy')
+  // The check for the hub itself fails: unknown, not "no hub".
+  hub.setHubRoot(undefined)
+  const noCheck = { ...$, fs: { ...($ as any).fs, exists: async () => { throw new Error('EBUSY') } } } as never
+  expect([...(await hub.providersOff(noCheck))]).toContain('codex')
+  hub.setHubRoot(null)
+  expect((await hub.providersOff($)).size).toBe(0)
+  hub.setHubRoot(HUB)
   files.set(file, '["codex"]')
   expect([...(await hub.providersOff($))]).toEqual(['codex'])
   expect([...(await hub.providersOff(broken))]).toEqual(['codex'])
