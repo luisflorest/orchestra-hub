@@ -30,6 +30,7 @@ D:\Plugin\.orchestra-hub\
   quotas\antigravity.json  lo escribe solo orchestra-agy
   claims\<id>.json      un archivo por archivo reclamado
   board\<ms>-<platform>-<rand>.json   un archivo por mensaje
+  providers-off.json    opcional, lo escribe la persona: ["codex"] apaga ese proveedor en ambas Orchestras y en el panel web
 ```
 
 **[cambio]** `quotas.json`, `claims.json` y `board.jsonl` únicos pasan a ser un archivo por escritor, por claim o por mensaje:
@@ -111,6 +112,7 @@ Escritor único por archivo: `claude.json` lo escriben las sesiones de Claude Co
 **Cuándo se publica un claim en el hub:** antes de cada edición. No se publican las lecturas.
 - **Lado Claude:** se publica la edición de un subagente o de un agente externo. Cuando edita el chat principal, se publica con `owner …:main` y un TTL de 2 min.
 - **Lado agy:** lo publica su `PreToolUse`.
+- **Agentes que una Orchestra lanza en la otra plataforma:** reciben `ORCHESTRA_CLAIM_OWNER` con el `owner` de su encargo. Un claim vigente de ese `owner` no los bloquea y queda intacto.
 
 **Guard:** antes de editar se intenta reclamar en el hub. Si el claim es de otro `owner` y está vigente, la edición se deniega con el mensaje: *"`<ruta>` lo tiene `<label>` (`<platform>`) hasta `<hh:mm>`; pídeselo en el board"*.
 

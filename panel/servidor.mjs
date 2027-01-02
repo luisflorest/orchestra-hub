@@ -162,18 +162,29 @@ async function findOrchestra(dir, depth = 6) {
   }))).flat();
 }
 
+/** Proveedores apagados por la persona en este computador: ni se consulta su CLI ni se muestran. */
+export const parseOff = (s) => new Set([...s.matchAll(/"([a-z]+)"/g)].map((m) => (m[1] === 'agy' ? 'antigravity' : m[1])));
+let lastOff = new Set();
+const providersOff = async () => {
+  // Sin archivo, ninguno; si no se puede leer en este momento, vale la última lectura.
+  const s = await readFile(join(ROOT, '.orchestra-hub', 'providers-off.json'), 'utf8').catch((e) => (e.code === 'ENOENT' ? '' : null));
+  return s === null ? lastOff : (lastOff = parseOff(s));
+};
+
 async function readQuotas(now) {
   const dir = join(ROOT, '.orchestra-hub', 'quotas');
   const names = (await ls(dir)).filter((n) => n.endsWith('.json'));
-  return mergeQuotas((await Promise.all(names.map((n) => text(join(dir, n))))).map(json).filter(Boolean), now, readings);
+  const quotas = mergeQuotas((await Promise.all(names.map((n) => text(join(dir, n))))).map(json).filter(Boolean), now, readings);
+  for (const id of await providersOff()) delete quotas[id];
+  return quotas;
 }
 
 let readings = {};
 let refreshing = null;
 /** Lee la cuota en los CLI; dos pedidos a la vez comparten la misma lectura. Devuelve los que fallaron y por qué. */
 const refresh = (ids = Object.keys(READERS)) => (refreshing ??= (async () => {
-  const failed = {};
-  await Promise.all(ids.map(async (id) => {
+  const failed = {}, off = await providersOff();
+  await Promise.all(ids.filter((id) => !off.has(id)).map(async (id) => {
     try { readings[id] = { q: await READERS[id](), at: new Date().toISOString() }; } catch (e) { failed[id] = e.message; }
   }));
   await writeFile(READINGS, JSON.stringify(readings));

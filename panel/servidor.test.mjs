@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { countLaunches, fillFromHistory, levelOf, mergeQuotas, parseBoard, parseReview, rankModels } from './servidor.mjs';
+import { countLaunches, fillFromHistory, levelOf, mergeQuotas, parseBoard, parseOff, parseReview, rankModels } from './servidor.mjs';
 import { claudeDate, parseAntigravity, parseClaude, parseCodex } from './cuotas.mjs';
 
 const now = Date.parse('2026-12-25T12:00:00Z');
@@ -75,4 +75,8 @@ test('Codex y Antigravity: ventanas por duración y grupo Gemini primero', () =>
   const b = (window, remaining_fraction, reset_time) => ({ window, remaining_fraction, reset_time });
   const a = parseAntigravity(JSON.stringify({ command: { data: { groups: [{ name: 'Claude and GPT models', buckets: [b('weekly', 1)] }, { name: 'Gemini Models', buckets: [b('weekly', 0.414, '2026-12-29T11:04:16Z'), b('5h', 0.7254)] }] } } }));
   assert.deepEqual([a.percentWeekly, a.percent5h, a.resetsWeeklyAt, a.others[0].percentWeekly], [59, 27, '2026-12-29T11:04:16.000Z', 0]);
+});
+test('proveedores apagados: nombres entre comillas, agy es antigravity; sin archivo, ninguno', () => {
+  assert.deepEqual([...parseOff('["codex", "agy"]')], ['codex', 'antigravity']);
+  assert.equal(parseOff('').size, 0);
 });

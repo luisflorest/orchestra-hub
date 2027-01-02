@@ -35,6 +35,20 @@ export async function hubRoot($: EngineInterface) {
   }
   return root
 }
+let off: ReadonlySet<string> = new Set()
+/** Providers the person turned off on this machine: the names quoted in the hub's providers-off.json, e.g. ["codex"]. */
+export async function providersOff($: EngineInterface): Promise<ReadonlySet<string>> {
+  const dir = await hubRoot($)
+  if (dir === null) return new Set()
+  const file = `${dir}\\providers-off.json`
+  try {
+    off = new Set((await $.fs.exists(file)) ? [...String(await $.fs.read(file)).matchAll(/"([a-z]+)"/g)].map(m => (m[1] === 'antigravity' ? 'agy' : m[1]!)) : [])
+  } catch {
+    // Unreadable right now: the last reading holds, so a provider turned off does not come back by accident.
+  }
+  return off
+}
+
 /** Tests point the module at their own folder. */
 export const setHubRoot = (dir: string | null | undefined) => {
   root = dir
@@ -299,7 +313,8 @@ export async function readQuotas($: EngineInterface) {
   if (dir === null) return {}
   const names = (await $.fs.list(`${dir}\\quotas`).catch(() => [])).map(e => e.name).filter(n => /^[\w-]+\.json$/.test(n))
   const files = (await Promise.all(names.map(n => readJson<HubQuotaFile>($, `${dir}\\quotas\\${n}`)))).filter((f): f is HubQuotaFile => f !== undefined)
-  return mergeQuotas(files, await $.clock.now())
+  const skip = new Set([...(await providersOff($))].map(p => PROVIDER_PLATFORM[p] ?? p))
+  return Object.fromEntries(Object.entries(mergeQuotas(files, await $.clock.now())).filter(([name]) => !skip.has(name)))
 }
 
 /** One prompt line per other platform, in coarse steps so the prompt cache holds. */

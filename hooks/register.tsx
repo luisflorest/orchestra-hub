@@ -11,6 +11,7 @@ import {
   hubLines,
   hubRoot,
   postMessage as hubPost,
+  providersOff,
   publishQuotas as hubPublishQuotas,
   readMessages as hubReadMessages,
   readQuotas as hubReadQuotas,
@@ -137,7 +138,7 @@ const saverOn = async ($: EngineInterface, claude: OrchestraLimit[], now: number
 const SAVER = `# Orchestra saver mode
 This chat's weekly Claude limit is ${SAVER_AT}% or more used (or the person turned saver mode on). Until it resets, spend as little Claude as possible. Where this differs from the guidance above, this wins:
 - Delegate every part an external agent can do, single-step tasks included: implementation, reads, searches, plans, reviews, text. Keep here only what needs this chat's own tools, skills or context, the brief and a short check of the result.
-- First pick: agy (Gemini, the quota with the most room each week). gemini-4-argon-* for hard work, gemini-4-hydrogen-* for the rest, agy:claude-* when a part needs a Claude model. If agy is near its own limit or refuses, then opencode free models, then codex.
+- First pick: agy (Gemini, the quota with the most room each week). gemini-4-argon-* for hard work, gemini-4-hydrogen-* for the rest, agy:claude-* when a part needs a Claude model. If agy is near its own limit or refuses, then opencode free models, then any other external provider still open.
 - No Claude Code subagents (Agent tool), except haiku at low effort for a small part only this chat can do. Never an opus or sonnet subagent, and no orchestra:reviewer: reviews go to another external provider.
 - Lowest effort that does the job. Shortest replies, read only the parts of files you need, trust agent digests, no re-checking their work yourself.
 - Say once, in your first reply in this mode, that saver mode is on and why.`
@@ -305,7 +306,7 @@ Groups:
 
 Working together:
 - Give every agent its own files and say which; edits are claimed per agent and a conflicting edit is refused naming the owner. Agents coordinate through mcp__orchestra__board, which you can read too.
-- Plan with one agent (or yourself), build in parallel with others, then have a different model review: orchestra:reviewer, or delegate the review to codex or agy, so the author is not the only one who checked. Send problems back to the author on the board or by a new task.
+- Plan with one agent (or yourself), build in parallel with others, then have a different model review: orchestra:reviewer, or delegate the review to another external provider, so the author is not the only one who checked. Send problems back to the author on the board or by a new task.
 - Use two orchestra:architect agents for big structural work split by area.`
 
 const EDIT_TOOLS: Record<string, string> = {
@@ -905,7 +906,10 @@ const opencodeOrder = <M extends { id: string }>(models: M[], h: Health, now: nu
   models.map(m => ({ m, score: opencodeScore(m.id, h, now) })).sort((a, b) => a.score - b.score).map(x => x.m)
 
 /** The catalog with its blocks checked again now, so a lapsed one frees its model within the session. */
-const liveCatalog = async ($: EngineInterface) => applyBlocks(await read($, catalog), await readBlocks($), await $.clock.now())
+const liveCatalog = async ($: EngineInterface) => {
+  const off = await providersOff($)
+  return applyBlocks((await read($, catalog)).filter(m => !off.has(m.provider)), await readBlocks($), await $.clock.now())
+}
 
 // The line of a failed run that says the account refused it.
 const REFUSAL =
@@ -983,15 +987,15 @@ const startWarning = async ($: EngineInterface, provider: OrchestraExternal, mod
   const now = await $.clock.now()
   if (provider === 'codex') return quotaWarning('Codex', q.codex?.windows ?? [], now)
   // agy's default model is a Gemini one.
-  const g = provider === 'agy' ? (agyGroupOf(q.agy, model) ?? (model === 'default' ? q.agy?.groups?.find(x => /gemini/i.test(x.name)) : undefined)) : undefined
+  const g = provider === 'agy' ? (agyGroupOf(q.agy, model) ?? (model === 'default' ? q.agy?.groups?.find(x => /gemini models/i.test(x.name)) : undefined)) : undefined
   return g ? quotaWarning(`Antigravity ${g.name}`, g.windows, now) : ''
 }
 
 /** The Antigravity group (Gemini models, or Claude and GPT models) a model spends. */
-const agyGroupOf = (q: OrchestraQuota | undefined, id: string) => q?.groups?.find(g => inAgyGroup(g, id))
-// Listed names ("Gemini 4 Neon") prefix most ids; "Orchestrator (Argon)" is gemini-pro-orchestrator-argon, so any gemini id joins the Gemini group.
-const inAgyGroup = (g: { name: string; models: string[] }, id: string) =>
-  g.models.some(name => slug(id).startsWith(slug(name))) || (/gemini/i.test(id) && /gemini/i.test(g.name))
+// Listed names ("Gemini 4 Neon") prefix most ids; "Orchestrator (Argon)" is gemini-pro-orchestrator-argon, so a gemini id no group lists joins
+// "Gemini models", never a group with its own quota ("Gemini 4 Argon"): used up, that one would shut every Gemini.
+const agyGroupOf = (q: OrchestraQuota | undefined, id: string) =>
+  q?.groups?.find(g => g.models.some(name => slug(id).startsWith(slug(name)))) ?? (/gemini/i.test(id) ? q?.groups?.find(g => /gemini models/i.test(g.name)) : undefined)
 
 /** `agy usage --json`: each group's buckets as fractions left; a 1970 reset means the window has not started. */
 const parseAgyUsageJson = (json: string, now: number): OrchestraQuota | undefined => {
@@ -1211,7 +1215,8 @@ const readQuotas = async ($: EngineInterface) => {
     const r = await $.process.run(win ? ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script] : ['/bin/zsh', '-lc', script], { timeoutMs: 20_000 })
     return r.exitCode === 0 ? parse(r.stdout.trim(), now) : undefined
   }
-  const has = new Set((await read($, catalog)).map(m => m.provider))
+  const off = await providersOff($)
+  const has = new Set((await read($, catalog)).map(m => m.provider).filter(p => !off.has(p)))
   // `agy usage --json` needs no terminal, so it works on Windows too.
   const agyJson = async () => {
     const argv = await cliArgv($, ['agy', 'usage', '--json'])
@@ -1222,7 +1227,7 @@ const readQuotas = async ($: EngineInterface) => {
   if (win) {
     // shortcut: on Windows Codex is read from its session log and agy from `agy usage --json`; Copilot and Kimi need zsh and a Unix pty, so they stay empty there.
     const [codex, agy] = await Promise.all([
-      run(CODEX_LIMITS_PS, parseCodexLimits).catch(() => undefined),
+      off.has('codex') ? undefined : run(CODEX_LIMITS_PS, parseCodexLimits).catch(() => undefined),
       has.has('agy') ? agyJson().catch(() => undefined) : undefined,
     ])
     return applyQuotas($, { codex, agy }, now)
@@ -1233,8 +1238,8 @@ const readQuotas = async ($: EngineInterface) => {
   }
   const [codexScreen, codexLog, copilot, agy, kimi] = await Promise.all([
     has.has('codex') ? screen(['codex', '-c', 'check_for_update_on_startup=false'], '/status', parseCodexStatus).catch(() => undefined) : undefined,
-    run(CODEX_LIMITS, parseCodexLimits).catch(() => undefined),
-    run('command -v gh >/dev/null && gh api /copilot_internal/user', parseCopilotQuota).catch(() => undefined),
+    off.has('codex') ? undefined : run(CODEX_LIMITS, parseCodexLimits).catch(() => undefined),
+    off.has('copilot') ? undefined : run('command -v gh >/dev/null && gh api /copilot_internal/user', parseCopilotQuota).catch(() => undefined),
     has.has('agy') ? agyJson().catch(() => undefined).then(j => j ?? screen(['agy'], '/usage', parseAgyUsage).catch(() => undefined)) : undefined,
     has.has('kimi') ? screen(['kimi'], '/usage', parseKimiUsage).catch(() => undefined) : undefined,
   ])
@@ -1271,7 +1276,7 @@ const applyQuotas = async ($: EngineInterface, fresh: Partial<Record<OrchestraEx
     await changeBlocks($, blocks => {
       const next = { ...blocks }
       for (const g of agy.groups ?? []) {
-        const mine = ids.filter(id => inAgyGroup(g, id))
+        const mine = ids.filter(id => agyGroupOf(agy, id) === g)
         const full = g.windows.filter(w => w.percentUsed >= QUOTA_STOP && w.resetsAt !== undefined && Date.parse(w.resetsAt) > now)
         const last = full.map(w => Date.parse(w.resetsAt!)).sort((a, b) => b - a)[0]
         for (const id of mine) {
@@ -1364,18 +1369,19 @@ const fallbackFor = (all: OrchestraModel[], provider: OrchestraExternal, refused
 
 const loadCatalog = async ($: EngineInterface) => {
   const none = (): OrchestraModel[] => []
+  const off = await providersOff($)
   const fresh = (
     await Promise.all([
-      loadCodexModels($).catch(none),
-      loadAgyModels($).catch(none),
-      loadOpencodeModels($).catch(none),
-      loadCopilotModels($).catch(none),
-      loadKimiModels($).catch(none),
+      off.has('codex') ? none() : loadCodexModels($).catch(none),
+      off.has('agy') ? none() : loadAgyModels($).catch(none),
+      off.has('opencode') ? none() : loadOpencodeModels($).catch(none),
+      off.has('copilot') ? none() : loadCopilotModels($).catch(none),
+      off.has('kimi') ? none() : loadKimiModels($).catch(none),
     ])
   ).flat()
   // A CLI that answered nothing (offline, slow sign-in) keeps the models it listed last time.
   const previous = await read($, catalog)
-  const kept = previous.filter(m => !fresh.some(f => f.provider === m.provider))
+  const kept = previous.filter(m => !off.has(m.provider) && !fresh.some(f => f.provider === m.provider))
   const all = applyBlocks([...fresh, ...kept], await readBlocks($), await $.clock.now())
   await update($, catalog, () => all)
   await $.store.set('catalog', all)
@@ -1768,7 +1774,8 @@ const runExternal = async ($: EngineInterface, id: string, input: DelegateInput,
     const argv = await cliArgv($, argvFor(input, prompt, reportPath))
     if (argv === null) throw new Error(`${provider} is not on PATH here as a program this host can run`)
     // §6: the child knows it is one hop further, so an Orchestra it starts does not delegate back.
-    const child = $.process.spawn({ argv, env: { ORCHESTRA_HOP: String(hop + 1) } })
+    // Its own Orchestra sees this agent's claims as its own, so its guard lets it write its files and report.
+    const child = $.process.spawn({ argv, env: { ORCHESTRA_HOP: String(hop + 1), ORCHESTRA_CLAIM_OWNER: hubOwner(id) } })
     const it = child[Symbol.asyncIterator]()
     let wake = () => {}
     const woken = new Promise<'wake'>(resolve => (wake = () => resolve('wake')))
@@ -1963,6 +1970,7 @@ const probeModels = async ($: EngineInterface, only?: OrchestraExternal) => {
 const startExternal = async ($: EngineInterface, input: DelegateInput) => {
   const provider = input.provider
   if (provider === undefined || !EXTERNAL.includes(provider)) return { result: `Error: provider must be one of ${EXTERNAL.map(p => `"${p}"`).join(', ')}.` }
+  if ((await providersOff($)).has(provider)) return { result: `Error: the person turned ${provider} off on this machine. Use another provider.` }
   if (!input.task?.trim()) return { result: 'Error: task is required.' }
   // A fresh Codex reading before every launch: the 15-minute one can miss a window filling up mid-batch.
   if (provider === 'codex' || provider === 'agy') await loadQuotas($).catch(() => {})
@@ -2186,7 +2194,13 @@ export const register: Register = on => {
     const cat = await liveCatalog($)
     const health = await readHealth($).catch((): Health => ({}))
     const order = opencodeOrder(cat.filter(m => m.provider === 'opencode' && m.blocked === undefined && healthy(health, `opencode:${m.id}`, now)), health, now).map(m => m.id)
-    const text = routing(cat, [...usageLines(await read($, limits), await read($, quotas), await premiumUsed($), now), ...shared], now, order)
+    const off = [...(await providersOff($))]
+    const full = routing(cat, [...usageLines(await read($, limits), await read($, quotas), await premiumUsed($), now), ...shared], now, order)
+    // Every line about a provider starts with "- <name>"; one turned off loses them all.
+    const text =
+      off.length === 0
+        ? full
+        : `${full.split('\n').filter(l => !off.some(p => l.startsWith(`- ${p}`))).join('\n')}\n\nTurned off by the person on this machine, never use for anything, reviews included: ${off.join(', ')}.`
     const lean = (await isLean($)) ? [{ id: 'orchestra:lean', text: LEAN_ORCHESTRATOR, scope: 'session' as const }] : []
     const saver = (await saverOn($, await read($, limits), now)) ? [{ id: 'orchestra:saver', text: SAVER, scope: 'session' as const }] : []
     const hopped = hop >= 1 ? [{ id: 'orchestra:hop', text: HOPPED(hop), scope: 'session' as const }] : []
@@ -2491,6 +2505,7 @@ export const register: Register = on => {
 
     // --- Quotas: each CLI's usage, or its last refusal where it exposes none --------
     const cat = await liveCatalog($).catch(() => [] as OrchestraModel[])
+    const off = await providersOff($)
     const blocks = await readBlocks($).catch((): Blocks => ({}))
     const usageBy = await read($, quotas)
     const KIND_LABEL: Record<BlockKind, string> = { limit: 'limitado', credits: 'sin créditos', refused: 'rechazado' }
@@ -2567,6 +2582,7 @@ export const register: Register = on => {
       return recent.length > 1 ? ` · ${recent.filter(x => x.ok).length}/${recent.length} ok en 7 días` : ''
     }
     const quotaBlock = (p: OrchestraExternal) => {
+      if (off.has(p)) return null
       const models = cat.filter(m => m.provider === p)
       const q = usageBy[p]
       const wide = liveBlock(p)
@@ -2656,7 +2672,7 @@ export const register: Register = on => {
             {short(a.model)} · esfuerzo {a.effort} · ctx {bar(a.tokens, a.window)} {kTokens(a.tokens)}/{kTokens(a.window)} {pct(a.tokens, a.window)}
           </Text>
           <Text dimColor>
-            {'  '}encargo de {a.from}:{oneLine(a.task, 110)}
+            {'  '}encargo de {a.from}: {oneLine(a.task, 110)}
           </Text>
           <Text dimColor>
             {'  '}ahora: {a.doing}
@@ -2830,7 +2846,7 @@ export const register: Register = on => {
               <Text color="cyan"> ⇄ </Text>
               <Text bold>{tag(l.b)}</Text>
               <Text dimColor>
-                {' '}· {l.count} msj · último {l.last.from}:{oneLine(l.last.text, 60)}
+                {' '}· {l.count} msj · último {l.last.from}: {oneLine(l.last.text, 60)}
               </Text>
             </Text>
           )),

@@ -6,7 +6,7 @@ const PANE = {
   props: { title: 'Orchestra', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 } },
 } as const
 
-const FOLDS: Record<string, string> = { claude: 'Claude', codex: 'Codex', agy: 'Gemini (AGY)', opencode: 'OpenCode', copilot: 'Copilot', kimi: 'Kimi', activity: 'Activity' }
+const FOLDS: Record<string, string> = { claude: 'Claude', codex: 'Codex', agy: 'Gemini (AGY)', opencode: 'OpenCode', copilot: 'Copilot', kimi: 'Kimi', activity: 'Actividad' }
 const esc = (text: string) => text.replace(/[()]/g, '\\$&')
 
 /** Opens every folded provider (and Activity) the pane shows; an open one stays open. */
@@ -29,7 +29,7 @@ test('a spawned agent and a board note show in the pane on every surface', async
     const ui = await $.ui.mount({ plugin: 'orchestra', surface, ...PANE })
     await expandAll(ui)
     expect(await ui.find({ type: 'Text', text: /buttons/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /effort medium/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /esfuerzo medium/ })).toBeDefined()
     await ui.unmount()
   }
 })
@@ -71,7 +71,7 @@ test('the pane shows the hand-offs, the file each agent edits and who waits on w
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ plugin: 'orchestra', surface, ...PANE })
     await expandAll(ui)
-    expect(await ui.find({ type: 'Text', text: /✎ edits src\/nav\.tsx/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /✎ edita src\/nav\.tsx/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /footer → nav: wants src\/nav\.tsx/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /footer → nav: add the footer link/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /orchestrator → nav/ })).toBeDefined()
@@ -149,9 +149,9 @@ test('an external Codex agent runs in the background, shows in the pane, claims 
   await expandAll(ui)
   expect(await ui.find({ type: 'Text', text: /1 en curso · Codex 1/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /● codex-api/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /gpt-6\.1-sol · effort high · fast/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /task from orchestrator: Add fetchMenu/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /✎ edits src\/api\.ts/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /gpt-6\.1-sol · esfuerzo high · fast/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /encargo de orchestrator: Add fetchMenu/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /✎ edita src\/api\.ts/ })).toBeDefined()
   await ui.unmount()
 
   const refused = await $.tool.call({ tool: 'Edit', file_path: '/p/src/api.ts', agentId: 'claude-1' })
@@ -279,7 +279,7 @@ test('agents nobody grouped get a group and a goal by themselves', async ($, on)
 const memoryFs = (on: Parameters<Parameters<typeof test>[1]>[1]) => {
   const files = new Map<string, string>()
   // The engine hands hooks absolute paths under the session's folder; keys stay project-relative.
-  const key = (path: string) => path.replace(/^.*?(?=\.orchestra\/)/, '')
+  const key = (path: string) => path.replace(/\\/g, '/').replace(/^.*?(?=\.orchestra\/)/, '')
   on('fs.exists', (_$, e) => ({ value: files.has(key(e.path)) }) as never)
   on('fs.read', (_$, e) => (files.has(key(e.path)) ? { value: files.get(key(e.path)) } : { deny: 'missing' }) as never)
   on('fs.write', (_$, e) => {
@@ -341,7 +341,7 @@ test('an external agent leaves a Markdown report for its reader, the board file 
   const ui = await $.ui.mount({ plugin: 'orchestra', surface: 'terminal', ...PANE } as never)
 
   await expandAll(ui)
-  expect(await ui.find({ type: 'Text', text: /▤ report: \.orchestra\/reports\/20990304-0506-codex-1\.md/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /▤ informe: \.orchestra\/reports\/20990304-0506-codex-1\.md/ })).toBeDefined()
   await ui.unmount()
 })
 
@@ -451,7 +451,7 @@ test('OpenCode, Copilot and Kimi models are read from their CLIs, and a model th
   // Two Copilot tasks ran (cp and cp2): each spent a premium request.
   const pane = await $.ui.mount({ plugin: 'orchestra', surface: 'terminal', ...PANE } as never)
   await expandAll(pane)
-  expect(await pane.find({ type: 'Text', text: /2 premium requests this month · counted by the mod/ })).toBeDefined()
+  expect(await pane.find({ type: 'Text', text: /2 solicitudes premium este mes · contadas por el mod/ })).toBeDefined()
   await pane.unmount()
 })
 
@@ -526,6 +526,59 @@ test('Codex offers only the newest model of each line, read live from the CLI', 
   expect(String(old.result)).toContain('Available: gpt-6.1-sol, gpt-6-astra, gpt-6.1-terra, gpt-6-luna.')
 })
 
+test('a provider turned off in the hub is never read, offered, probed, delegated to or asked to review', async ($, on) => {
+  mock.clock(on, { now: 0 })
+  mock.store(on, {
+    catalog: [
+      { provider: 'codex', id: 'gpt-6.2-sol', name: 'Sol', window: 500_000, efforts: ['high'] },
+      { provider: 'agy', id: 'gemini-4-hydrogen-high', name: 'Hydrogen', window: 1_000_000, efforts: [] },
+    ],
+  })
+  for (const name of ['agent.register', 'tool.register', 'command.register'] as const) on(name, () => ({ value: undefined }) as never)
+  on('ui.open', () => ({ value: { isPlaced: true } }) as never)
+  on('session.usage', () => ({ value: { rateLimits: [], context: { window: 200_000 } } }) as never)
+  on('session.start', () => ({ cwd: '/p' }) as never)
+  on('env.get', () => ({ value: undefined }) as never)
+  on('fs.exists', (_$, e) => ({ value: /PROTOCOL\.md$|providers-off\.json$/.test(e.path) }) as never)
+  on('fs.read', (_$, e) => (e.path.endsWith('providers-off.json') ? { value: '["codex"]' } : { deny: 'missing' }) as never)
+  on('fs.write', () => ({ value: { isSet: true, version: 1 } }) as never)
+  on('fs.list', () => ({ value: [] }) as never)
+  on('session.cwd', () => ({ value: '/p' }) as never)
+  on('prompt.submit', (_$, e) => ({ text: e.text }) as never)
+  on('prompt.compose', () => ({ sections: [] }) as never)
+  on('agent.spawn', () => ({ model: 'claude-sonnet-5-5', agentId: 'r1' }))
+  const ran: string[] = []
+  on('process.run', (_$, e) => {
+    ran.push(e.argv.join(' '))
+    return { value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
+  })
+  const spawned: { argv: string; env?: Record<string, string> }[] = []
+  on('process.spawn', async function* (_$, e) {
+    const raw = e as never as { argv: string[]; env?: Record<string, string>; init?: { env?: Record<string, string> } }
+    spawned.push({ argv: raw.argv.join(' '), env: raw.env ?? raw.init?.env })
+    yield { stream: 'stdout' as const, text: `${JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'Done.' } })}\n` }
+    return { value: { code: 0, signal: null } } as never
+  })
+  await $.session.start({ source: 'startup', cwd: '/p' } as never)
+
+  const start = await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'codex', task: 'x' } as never)
+  expect(String(start.result)).toContain('turned codex off')
+  const probe = await $.tool.call({ tool: 'mcp__orchestra__delegate', action: 'probe', provider: 'codex' } as never)
+  expect(String(probe.result)).toContain('no models to probe')
+  const routing = ((await $.prompt.compose({ model: 'claude-opus-5-5', promptModel: 'claude-opus-5-5', surfaces: ['terminal'], tools: [], outputStyle: null, traits: [], sections: [] } as never)) as { sections: { id: string; text: string }[] }).sections.find(x => x.id === 'orchestra:routing')?.text ?? ''
+  expect(routing).not.toMatch(/^- codex/m)
+  expect(routing).not.toContain('codex:gpt')
+  expect(routing).not.toMatch(/review to codex/)
+  expect(routing).toContain('never use for anything, reviews included: codex.')
+
+  // Codex asked as the reviewer: Claude reviews instead. The agent's child carries its claim owner.
+  await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'agy', label: 'g', task: 'Read', review: 'codex' } as never)
+  await new Promise(resolve => setTimeout(resolve, 60))
+  expect(spawned.length).toBe(1)
+  expect(spawned[0]?.env?.ORCHESTRA_CLAIM_OWNER ?? '').toMatch(/^claude:[0-9a-f]+:agy-1/)
+  expect([...ran, ...spawned.map(s => s.argv)].filter(c => /codex/i.test(c))).toEqual([])
+})
+
 test('a long note between agents reaches the board condensed by Haiku, unless Haiku drops a path', async ($, on) => {
   mock.clock(on, { now: 0 })
   let n = 0
@@ -564,19 +617,19 @@ test('the team pane shows who works with whom and sends the person\'s message to
 
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ plugin: 'orchestra', surface, ...PANE } as never)
-    expect(await ui.find({ type: 'Text', text: /footer \(Claude\) ⇄ nav \(Claude\) · 2 msgs/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /footer \(Claude\) ⇄ nav \(Claude\) · 2 msj/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /⏸ footer espera a nav: wants src\/nav\.tsx/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /✎ nav \(Claude\) edits/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /✎ nav \(Claude\) edita/ })).toBeDefined()
     await ui.unmount()
   }
 
   const ui = await $.ui.mount({ plugin: 'orchestra', surface: 'desktop', ...PANE } as never)
   await ui.select({ key: 'team-agent', value: 't1' } as never)
-  expect(await ui.find({ type: 'Text', text: /✎ edits src\/nav\.tsx/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /✎ edita src\/nav\.tsx/ })).toBeDefined()
   await ui.select({ key: 'team-to', value: 'UI' } as never)
   await ui.input({ key: 'team-message', text: 'ship it by noon' } as never)
   await ui.press({ key: 'team-relay' } as never)
-  expect(await ui.find({ type: 'Text', text: /^OFF · 0 condensed/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^INACTIVO · 0 resumidos/ })).toBeDefined()
   await ui.unmount()
   const board = String((await $.tool.call({ tool: 'mcp__orchestra__board', action: 'read', agentId: 't2' } as never)).result)
   expect(board).toContain('you → UI: ship it by noon')
@@ -648,10 +701,10 @@ test('a file two agents work on shows who edits which function and who audits it
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ plugin: 'orchestra', surface, ...PANE } as never)
     await expandAll(ui)
-    expect(await ui.find({ type: 'Text', text: /src\/nav\.tsx · 2 agents/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /✎ nav \(Claude\) edits · NavBar\(\), fetchMenu\(\)/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /◉ review nav \(Claude\) audits/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /◎ reads docs\/spec\.md/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /src\/nav\.tsx · 2 agentes/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /✎ nav \(Claude\) edita · NavBar\(\), fetchMenu\(\)/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /◉ review nav \(Claude\) audita/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /◎ lee docs\/spec\.md/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /ctx .* 0k\/200k 0%/ })).toBeDefined()
     await ui.unmount()
   }
@@ -789,10 +842,10 @@ test('the Quotas card shows each CLI\'s usage or last refusal, and a used-up mod
   const ui = await $.ui.mount({ plugin: 'orchestra', surface: 'desktop', ...PANE } as never)
   expect(await ui.find({ type: 'Text', text: /5h .*86% usado/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /Sem .*72% usado/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /from ~\/\.codex\/sessions/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /desde ~\/\.codex\/sessions/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /110\/200 premium requests left/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /whole CLI: limited · until 04:06 \(in 2h 6m\)/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /gemini-4-argon-low: out of credits/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /CLI completa: limitado · hasta 04:06 \(en 2h 6m\)/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /gemini-4-argon-low: sin créditos/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /sin lectura aún: agy \/usage corre en una terminal oculta/ })).toBeDefined()
   await ui.unmount()
 
@@ -854,11 +907,11 @@ test('codex /status, agy /usage and kimi /usage are read in a hidden terminal an
   const ui = await $.ui.mount({ plugin: 'orchestra', surface: 'desktop', ...PANE } as never)
   expect(await ui.find({ type: 'Text', text: /5h .*100% usado/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /Sem .*74% usado.*se reinicia Mié 02:53/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /from codex \/status$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /desde codex \/status$/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^Gemini 4 Argon$/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /Claude and GPT models · Claude Opus 5\.5, Claude Sonnet 5\.5, GPT-OSS 120B/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /AI credits: out of credits/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /gemini-4-argon-low: limited · until Tue 21:37/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /gemini-4-argon-low: limitado · hasta Mar 21:37/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /No usage data available/ })).toBeDefined()
   await ui.unmount()
 
