@@ -80,6 +80,7 @@ Restart Claude Code. The pane opens by itself with each session. In a terminal n
 
 - `/orchestra` reopens the pane.
 - `/orchestra lean on|off` turns lean mode on or off.
+- `/orchestra:review` reviews a change, `/orchestra:audit` a whole repo and `/orchestra:debt` lists the `shortcut:` comments. They and the lean code rules are adapted from Ponytail (MIT, see `THIRD-PARTY-NOTICES.md`), so Ponytail does not need to be installed next to this mod.
 - The skill `orchestra:skill` ships inside the plugin, and Claude loads it when needed. You never have to invoke it.
 
 To update:

@@ -90,11 +90,18 @@ const PROTOCOL = `Team rules (other agents edit this project at the same time):
 
 // --- Lean mode: the efficiency rules every agent of the team follows, on by default -------------------
 
+/** How everyone writes code, chat and agents of every provider alike. Adapted from Ponytail 5 (MIT, (c) 2026 DietrichGebert). */
+const LEAN_CODE = `- Before writing code: list what the change must reach (callers, tests, fixtures, config, exports) and what it could break for users. That is the scope; extra features are not, name them in one line.
+- Smallest complete change: reuse what the codebase has, then the standard library or platform, then an installed dependency; no abstraction, option, new dependency or "for later" code nobody asked for; finish everything in the scope. Equal size: take the one right on edge cases.
+- Bugs: search every caller first, then fix the root cause once in the shared code. Code you move keeps its error handling and validation.
+- New non-trivial logic gets one small test. Comment only a why the code cannot show; a shortcut with a known limit gets "shortcut: <limit>, <when to upgrade>".
+- Never cut: validation at trust boundaries, error handling that prevents data loss, security, accessibility, anything the person asked for.`
+
 /** For the orchestrator, added to this chat's system prompt in every session. */
 const LEAN_ORCHESTRATOR = `# Orchestra lean mode
 Work like a lazy senior engineer and talk like one: every token is paid for, by the person's limits or another plan's.
 - Answer first. Short sentences, no greeting, recap or closer, no filler. Code, commands, paths and errors exact.
-- Smallest complete change: reuse what the codebase has, then the standard library, then an installed dependency; no abstraction, option or "for later" code nobody asked for; finish every caller, test and fixture the change touches. New non-trivial logic gets one small test.
+${LEAN_CODE}
 - Orchestrate only when parts are truly independent; as few agents as the request needs; the cheapest model good enough for each part; effort set to the part.
 - Briefs to agents are lean: goal, owned files (absolute paths), constraints, done-check command; bullets, no prose, nothing the agent can read in the code itself.
 - Trust digests: open a full report only when the digest leaves a question. Never re-do an agent's work to check it; have a different model review it.
@@ -105,7 +112,8 @@ The person turns this off with /orchestra lean off.`
 /** For every subagent, Claude or external. */
 const LEAN_AGENT = `Lean rules (save tokens and the person's limits):
 - Read only what the task needs: search first, then read the lines that matter. Do not re-read files you already have.
-- Smallest complete change in your files: match the surrounding code; no refactors, renames, new dependencies or extra features outside the task; no comments that restate the code.
+${LEAN_CODE}
+- Stay in your files and match the surrounding code; no refactors or renames outside the task. A caller in another file that must change: say so on the board and in your report.
 - Board notes: one line, path:line instead of pasted code.
 - Report in at most 10 lines: what changed (files, functions), the check you ran and its result, what is left or risky. No narration of your process.`
 

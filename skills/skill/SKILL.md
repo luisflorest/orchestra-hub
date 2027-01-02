@@ -28,7 +28,11 @@ Take the first option that fully works:
 4. **Is it in an installed dependency?** Use that. Never add a dependency for a few lines.
 5. **Otherwise,** write the minimum code that works.
 
-Finish every caller, test, fixture and export the change touches. New non-trivial logic gets one small test. Never cut: validation at trust boundaries, error handling that prevents data loss, security, accessibility.
+Before writing, list every place the change must reach and what it could break for users. Finish every caller, test, fixture and export it touches. New non-trivial logic gets one small test. Never cut: validation at trust boundaries, error handling that prevents data loss, security, accessibility, anything the person asked for.
+
+- **Bugs:** search every caller first, then fix the root cause once in the shared code.
+- **Moved or merged code** keeps its error handling and validation.
+- **A shortcut with a known limit** gets a comment, `shortcut: <limit>, <when to upgrade>`. `/orchestra:debt` lists them; `/orchestra:review` checks a change and `/orchestra:audit` a whole repo.
 
 ## 3. When to orchestrate
 

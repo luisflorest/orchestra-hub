@@ -679,13 +679,14 @@ test('lean mode is on by default for the chat and every agent, and /orchestra le
     return { value: { code: 0, signal: null } } as never
   })
   await $.session.start({ source: 'startup', cwd: '/p' } as never)
-  expect(roles.every(p => p.includes('Lean rules'))).toBe(true)
+  expect(roles.every(p => p.includes('Lean rules') && p.includes('Never cut:'))).toBe(true)
 
   const ids = async () => ((await $.prompt.compose({ model: 'claude-opus-5-5', promptModel: 'claude-opus-5-5', surfaces: ['terminal'], tools: [], outputStyle: null, traits: [], sections: [] } as never)) as { sections: { id: string }[] }).sections.map(x => x.id)
   expect(await ids()).toContain('orchestra:lean')
   await $.tool.call({ tool: 'mcp__orchestra__delegate', provider: 'codex', label: 'x', task: 'Fix it' } as never)
   await new Promise(resolve => setTimeout(resolve, 10))
   expect(argv).toContain('Lean rules')
+  expect(argv).toContain('Never cut:')
 
   const off = await $.command.run({ command: 'orchestra', args: 'lean off' } as never)
   expect(String((off as { text?: string }).text)).toContain('lean mode off')
